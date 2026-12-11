@@ -4,6 +4,7 @@ import {
   addSub,
   loadSubs,
   removeSub,
+  syncAll,
   syncSub,
   toggleSub,
   updateSettings,
@@ -84,9 +85,20 @@ export function Settings(): JSX.Element {
       <section className="section">
         <div className="section-head">
           <h3 className="section-title">我的订阅</h3>
-          <button type="button" className="btn btn-sm" onClick={() => void loadSubs()}>
-            <Icon name="refresh" size={13} /> 刷新列表
-          </button>
+          <div className="head-actions">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={syncing || !subs.length}
+              title="把所有启用的订阅重新拉一遍"
+              onClick={() => void syncAll()}
+            >
+              {syncing ? <span className="spin" /> : <Icon name="refresh" size={13} />} 全部同步
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => void loadSubs()}>
+              <Icon name="layers" size={13} /> 刷新列表
+            </button>
+          </div>
         </div>
 
         {subs.length ? (

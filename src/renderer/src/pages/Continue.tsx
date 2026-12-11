@@ -1,11 +1,15 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
+import { CtxMenu } from '@/components/CtxMenu'
+import type { CtxItem } from '@/components/CtxMenu'
 import { fmtTime, relativeTime, watchPercent } from '@/lib/format'
-import { useStore } from '@/store'
+import { loadLibrary, useStore } from '@/store'
 
 export function Continue(): JSX.Element {
   const history = useStore((s) => s.history)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null)
 
   return (
     <div className="page">
@@ -28,6 +32,24 @@ export function Continue(): JSX.Element {
                 className="continue-card"
                 key={group.key}
                 to={`/play/${encodeURIComponent(item.siteId)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    items: [
+                      {
+                        label: '删除这条记录',
+                        danger: true,
+                        onClick: () => {
+                          void window.api.library
+                            .removeHistory(item.siteId, item.vodId)
+                            .then(() => void loadLibrary())
+                        }
+                      }
+                    ]
+                  })
+                }}
               >
                 <div className="continue-poster">
                   <Poster src={item.pic || group.pic} name={group.name} noBadge />
@@ -62,6 +84,8 @@ export function Continue(): JSX.Element {
           </Link>
         </div>
       )}
+
+      {menu ? <CtxMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} /> : null}
     </div>
   )
 }

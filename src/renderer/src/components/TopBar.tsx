@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useStore, syncAll } from '@/store'
+import { useStore } from '@/store'
 import { Icon } from './Icon'
 import { UpdateDialog } from './UpdateDialog'
 
@@ -8,7 +8,6 @@ export function TopBar(): JSX.Element {
   const navigate = useNavigate()
   const location = useLocation()
   const info = useStore((s) => s.info)
-  const syncing = useStore((s) => s.syncing)
   const [wd, setWd] = useState('')
   const [updOpen, setUpdOpen] = useState(false)
   const [hasNew, setHasNew] = useState(false)
@@ -78,22 +77,11 @@ export function TopBar(): JSX.Element {
       <button
         type="button"
         className="btn btn-sm"
-        disabled={syncing}
-        onClick={() => void syncAll()}
-        title="重新拉取所有订阅"
-      >
-        {syncing ? <span className="spin" /> : <Icon name="refresh" size={14} />}
-        <span className="btn-label">同步</span>
-      </button>
-
-      <button
-        type="button"
-        className="btn btn-sm"
         onClick={() => setUpdOpen(true)}
         title="检查更新（从 GitHub 下载新版）"
       >
         <Icon name="download" size={14} />
-        <span className="btn-label">更新</span>
+        <span className="btn-label">检查更新</span>
         {hasNew ? <i className="upd-dot" /> : null}
       </button>
 

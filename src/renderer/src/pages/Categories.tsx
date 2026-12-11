@@ -32,17 +32,15 @@ function yearOf(v: Vod): number {
 }
 
 /**
- * 排序用的分数：豆瓣 > 烂番茄（按 10 分制折算）> 片源自带的 vod_score。
- * 都没有就是 -1，排序时沉到后面。
+ * 排序只认豆瓣和烂番茄：豆瓣分优先，没有就按 10 分制折算烂番茄。
+ * 片源自带的 score 不参与——各站打分口径混乱，会把莫名其妙的片顶到前排。
  */
 function scoreOf(v: Vod, ratings: Record<string, RatingHint>): number {
   const h = ratings[metaKeyOf(v.name, v.year ?? '')]
-  if (h) {
-    if (typeof h.douban === 'number') return h.douban
-    if (typeof h.tomato === 'number') return h.tomato / 10
-  }
-  const own = Number(v.score ?? '')
-  return Number.isFinite(own) && own > 0 ? own : -1
+  if (!h) return -1
+  if (typeof h.douban === 'number') return h.douban
+  if (typeof h.tomato === 'number') return h.tomato / 10
+  return -1
 }
 
 export function Categories(): JSX.Element {

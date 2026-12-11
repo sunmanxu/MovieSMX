@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '@/components/Icon'
 import { Poster } from '@/components/Poster'
+import { CtxMenu } from '@/components/CtxMenu'
+import type { CtxItem } from '@/components/CtxMenu'
 import { relativeTime, watchPercent } from '@/lib/format'
 import { loadLibrary, useStore } from '@/store'
 
@@ -9,10 +11,19 @@ export function Library(): JSX.Element {
   const [tab, setTab] = useState<'fav' | 'history'>('fav')
   const favorites = useStore((s) => s.favorites)
   const history = useStore((s) => s.history)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null)
 
   useEffect(() => {
     void loadLibrary()
   }, [])
+
+  const dropFavorite = (siteId: string, vodId: string) => (): void => {
+    void window.api.library.removeFavorite(siteId, vodId).then(() => void loadLibrary())
+  }
+
+  const dropHistory = (siteId: string, vodId: string) => (): void => {
+    void window.api.library.removeHistory(siteId, vodId).then(() => void loadLibrary())
+  }
 
   return (
     <div className="page">
@@ -37,7 +48,20 @@ export function Library(): JSX.Element {
         favorites.length ? (
           <div className="poster-grid">
             {favorites.map((f) => (
-              <div className="fav-item" key={`${f.siteId}-${f.vodId}`}>
+              <div
+                className="fav-item"
+                key={`${f.siteId}-${f.vodId}`}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    items: [
+                      { label: '取消收藏', danger: true, onClick: dropFavorite(f.siteId, f.vodId) }
+                    ]
+                  })
+                }}
+              >
                 <Link className="result-card" to={`/detail/${encodeURIComponent(f.siteId)}/${encodeURIComponent(f.vodId)}`}>
                   <div className="result-poster">
                     <Poster src={f.pic} name={f.name} />
@@ -49,7 +73,7 @@ export function Library(): JSX.Element {
                   type="button"
                   className="icon-btn"
                   title="取消收藏"
-                  onClick={() => void window.api.library.removeFavorite(f.siteId, f.vodId).then(() => void loadLibrary())}
+                  onClick={dropFavorite(f.siteId, f.vodId)}
                 >
                   <Icon name="trash" size={14} />
                 </button>
@@ -68,7 +92,20 @@ export function Library(): JSX.Element {
             const item = group.items[0]
             const pct = watchPercent(item)
             return (
-              <div className="history-row" key={group.key}>
+              <div
+                className="history-row"
+                key={group.key}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    items: [
+                      { label: '删除这条记录', danger: true, onClick: dropHistory(item.siteId, item.vodId) }
+                    ]
+                  })
+                }}
+              >
                 <Link
                   className="history-main"
                   to={`/play/${encodeURIComponent(item.siteId)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`}
@@ -92,11 +129,7 @@ export function Library(): JSX.Element {
                   type="button"
                   className="icon-btn"
                   title="删除这条记录"
-                  onClick={() =>
-                    void window.api.library
-                      .removeHistory(item.siteId, item.vodId)
-                      .then(() => void loadLibrary())
-                  }
+                  onClick={dropHistory(item.siteId, item.vodId)}
                 >
                   <Icon name="trash" size={14} />
                 </button>
@@ -110,6 +143,8 @@ export function Library(): JSX.Element {
           <p>还没有观看记录。看过的片会自动记在这里，下次接着看。</p>
         </div>
       )}
+
+      {menu ? <CtxMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} /> : null}
     </div>
   )
 }
