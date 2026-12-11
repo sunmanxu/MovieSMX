@@ -1,0 +1,156 @@
+import { app, BrowserWindow, shell } from 'electron'
+import { mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { IPC } from '@shared/types'
+import { registerIpc } from './ipc'
+import { migrateOnce, repairLocalSubs, seedPreset } from './service'
+import { JsonFile } from './store'
+
+let win: BrowserWindow | null = null
+
+/**
+ * 缓存和单实例锁都放进自己的 data\profile，
+ * 这样和旧版「SMX 影厅」装在一起也不会互相抢窗口、抢缓存。
+ */
+function bindProfile(): void {
+  try {
+    const base = app.isPackaged ? join(dirname(app.getPath('exe')), 'data') : join(app.getAppPath(), 'data')
+    const profile = join(base, 'profile')
+    mkdirSync(profile, { recursive: true })
+    app.setPath('userData', profile)
+    app.setPath('sessionData', profile)
+  } catch {
+    /* 目录写不了就用系统默认 */
+  }
+}
+bindProfile()
+
+interface WinState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  maximized: boolean
+}
+
+let winStore: JsonFile<WinState> | null = null
+function winState(): JsonFile<WinState> {
+  if (!winStore) winStore = new JsonFile<WinState>('window.json', { width: 1280, height: 800, maximized: false })
+  return winStore
+}
+
+function saveBounds(): void {
+  if (!win || win.isDestroyed() || win.isFullScreen()) return
+  const b = win.getNormalBounds()
+  winState().set({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    maximized: win.isMaximized()
+  })
+}
+
+function createWindow(): void {
+  // 上次的位置和大小；屏幕拔掉/分辨率变了就退回默认，别开到屏幕外
+  const saved = winState().get()
+  const onScreen =
+    typeof saved.x === 'number' &&
+    typeof saved.y === 'number' &&
+    saved.x > -1000 &&
+    saved.y > -1000 &&
+    saved.x < 20000 &&
+    saved.y < 20000
+  win = new BrowserWindow({
+    width: Math.max(960, saved.width || 1280),
+    height: Math.max(620, saved.height || 800),
+    ...(onScreen ? { x: saved.x, y: saved.y } : {}),
+    minWidth: 960,
+    minHeight: 620,
+    show: false,
+    frame: false,
+    backgroundColor: '#0b0d10',
+    title: 'SMX 影厅',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true
+    }
+  })
+
+  win.once('ready-to-show', () => {
+    if (win && saved.maximized) win.maximize()
+    win?.show()
+    if (win) win.webContents.send(IPC.winStateChanged, {
+      maximized: win.isMaximized(),
+      fullScreen: win.isFullScreen()
+    })
+  })
+
+  let boundsTimer: NodeJS.Timeout | null = null
+  const laterSave = (): void => {
+    if (boundsTimer) clearTimeout(boundsTimer)
+    boundsTimer = setTimeout(saveBounds, 400)
+  }
+  win.on('resize', laterSave)
+  win.on('move', laterSave)
+  win.on('close', () => {
+    saveBounds()
+    winState().flush()
+  })
+
+  const pushState = (): void => {
+    if (!win) return
+    win.webContents.send(IPC.winStateChanged, {
+      maximized: win.isMaximized(),
+      fullScreen: win.isFullScreen()
+    })
+  }
+  win.on('maximize', pushState)
+  win.on('unmaximize', pushState)
+  win.on('enter-full-screen', pushState)
+  win.on('leave-full-screen', pushState)
+
+  // 站外链接一律丢给系统浏览器，别在播放器里开网页
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  // 再点一次图标就把已有窗口叫到前面，而不是开第二个（两个实例会抢同一个数据文件）
+  app.on('second-instance', () => {
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId('com.smx.hall')
+    migrateOnce()
+    repairLocalSubs()
+    seedPreset()
+    createWindow()
+    registerIpc(win!)
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

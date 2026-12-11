@@ -1,0 +1,169 @@
+import type { Episode, PlayLine, Vod, VodDetail } from '@shared/types'
+
+/**
+ * 苹果CMS v10 的公开 JSON 接口（provide/vod）。
+ * 这套字段是行业通用的公开格式，不是某个项目的私有实现。
+ */
+
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+export async function fetchText(url: string, referer?: string, timeout = 12000): Promise<string> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeout)
+  try {
+    const res = await fetch(url, {
+      signal: ctl.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': UA,
+        Accept: 'application/json,text/html,*/*',
+        ...(referer ? { Referer: referer } : {})
+      }
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await res.text()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 接口地址可能带不带 query、以 / 结尾不带，这里统一拼参数 */
+export function buildApiUrl(api: string, params: Record<string, string | number | undefined>): string {
+  const u = new URL(api.trim())
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === '') continue
+    u.searchParams.set(k, String(v))
+  }
+  return u.toString()
+}
+
+interface RawVod {
+  vod_id?: number | string
+  vod_name?: string
+  vod_pic?: string
+  vod_remarks?: string
+  vod_year?: string
+  vod_area?: string
+  vod_lang?: string
+  vod_actor?: string
+  vod_director?: string
+  vod_content?: string
+  vod_score?: string | number
+  type_name?: string
+  vod_play_from?: string
+  vod_play_url?: string
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .trim()
+}
+
+/** 把 vod_play_from / vod_play_url 拆成线路 + 集 */
+export function parsePlayUrl(from: string | undefined, playUrl: string | undefined): PlayLine[] {
+  if (!playUrl) return []
+  const froms = (from ?? '').split('$$$')
+  const groups = playUrl.split('$$$')
+  return groups
+    .map((group, gi): PlayLine => {
+      const episodes: Episode[] = []
+      for (const seg of group.split('#')) {
+        if (!seg.trim()) continue
+        const idx = seg.indexOf('$')
+        if (idx < 0) {
+          episodes.push({ name: `第 ${episodes.length + 1} 集`, url: seg.trim() })
+          continue
+        }
+        const name = seg.slice(0, idx).trim() || `第 ${episodes.length + 1} 集`
+        const url = seg.slice(idx + 1).trim()
+        if (url) episodes.push({ name, url })
+      }
+      const label = (froms[gi] ?? '').trim()
+      return { name: label || `线路${gi + 1}`, episodes }
+    })
+    .filter((line) => line.episodes.length > 0)
+}
+
+function toVod(raw: RawVod, siteId: string, siteName: string): Vod {
+  return {
+    siteId,
+    siteName,
+    vodId: String(raw.vod_id ?? ''),
+    name: (raw.vod_name ?? '').trim(),
+    pic: raw.vod_pic ?? '',
+    remarks: raw.vod_remarks ?? '',
+    year: raw.vod_year ?? '',
+    area: raw.vod_area ?? '',
+    lang: raw.vod_lang ?? '',
+    actor: raw.vod_actor ?? '',
+    director: raw.vod_director ?? '',
+    content: stripTags(raw.vod_content ?? ''),
+    score: raw.vod_score ? String(raw.vod_score) : '',
+    typeName: raw.type_name ?? ''
+  }
+}
+
+interface ApiPayload {
+  list?: RawVod[]
+  total?: number
+  msg?: string
+}
+
+/** 搜索一个站点：detail 与 videolist 两个参数并行发，谁先拿到结果用谁（慢站不拖时间） */
+export async function searchSite(
+  site: { id: string; name: string; api: string },
+  wd: string,
+  timeout = 7000
+): Promise<Vod[]> {
+  const one = async (ac: string): Promise<Vod[]> => {
+    const url = buildApiUrl(site.api, { ac, wd })
+    const text = await fetchText(url, undefined, timeout)
+    const json = JSON.parse(text) as ApiPayload
+    return (json.list ?? [])
+      .map((r) => toVod(r, site.id, site.name))
+      .filter((v) => v.name && v.vodId)
+  }
+  const both = await Promise.allSettled([one('detail'), one('videolist')])
+  for (const r of both) {
+    if (r.status === 'fulfilled' && r.value.length) return r.value
+  }
+  return []
+}
+
+/** 拉一个站点的最近更新（首页推荐用） */
+export async function listSite(
+  site: { id: string; name: string; api: string },
+  page = 1,
+  typeId?: number | string
+): Promise<Vod[]> {
+  const url = buildApiUrl(site.api, { ac: 'detail', pg: page, t: typeId })
+  const text = await fetchText(url)
+  const json = JSON.parse(text) as ApiPayload
+  return (json.list ?? [])
+    .map((r) => toVod(r, site.id, site.name))
+    .filter((v) => v.name && v.vodId)
+}
+
+/** 拉详情（含所有线路和集数） */
+export async function detailSite(
+  site: { id: string; name: string; api: string },
+  vodId: string
+): Promise<VodDetail | null> {
+  const url = buildApiUrl(site.api, { ac: 'detail', ids: vodId })
+  const text = await fetchText(url)
+  const json = JSON.parse(text) as ApiPayload
+  const raw = (json.list ?? [])[0]
+  if (!raw) return null
+  return {
+    ...toVod(raw, site.id, site.name),
+    lines: parsePlayUrl(raw.vod_play_from, raw.vod_play_url)
+  }
+}

@@ -1,0 +1,41 @@
+appId: com.smx.hall
+productName: SMX 影厅
+copyright: Copyright © 2026 SunmanXU
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.*.tsbuildinfo}'
+  - '!{.dev-out.log,.dev-err.log,README.md,CHANGELOG.md,package-lock.json}'
+  - '!data/**'
+  - '!release/**'
+
+asar: true
+
+win:
+  icon: build/icon.ico
+  executableName: SMX 影厅
+  artifactName: ${productName}-${version}-x64.${ext}
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SMX 影厅
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true

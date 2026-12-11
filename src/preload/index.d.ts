@@ -1,0 +1,65 @@
+import type {
+  AppInfo,
+  AppSettings,
+  DanmakuResult,
+  FavoriteItem,
+  HistoryGroup,
+  HistoryItem,
+  HomeSection,
+  LiveGroup,
+  PlayPayload,
+  Subscription,
+  Vod,
+  VodBundle,
+  VodDetail
+} from '@shared/types'
+
+declare global {
+  interface Window {
+    api: {
+      info: () => Promise<AppInfo>
+      settings: {
+        get: () => Promise<AppSettings>
+        set: (patch: Partial<AppSettings>) => Promise<AppSettings>
+      }
+      subs: {
+        list: () => Promise<Subscription[]>
+        add: (url: string, name?: string) => Promise<Subscription>
+        remove: (id: string) => Promise<Subscription[]>
+        toggle: (id: string, enabled: boolean) => Promise<Subscription[]>
+        sync: (id: string) => Promise<Subscription>
+        syncAll: () => Promise<Subscription[]>
+      }
+      home: () => Promise<HomeSection[]>
+      search: (wd: string, streamId?: string) => Promise<VodBundle[]>
+      onSearchChunk: (fn: (streamId: string, bundles: VodBundle[]) => void) => () => void
+      detail: (siteId: string, vodId: string) => Promise<VodDetail | null>
+      play: (siteId: string, vodId: string) => Promise<PlayPayload>
+      others: (siteId: string, vodId: string, name: string) => Promise<Vod[]>
+      danmaku: (name: string, epLabel: string, epIndex: number) => Promise<DanmakuResult>
+      resolve: (
+        url: string,
+        referer?: string
+      ) => Promise<{ ok: boolean; url?: string; direct?: boolean; error?: string; parseName?: string }>
+      library: {
+        history: () => Promise<HistoryGroup[]>
+        record: (item: HistoryItem) => Promise<HistoryItem[]>
+        removeHistory: (siteId: string, vodId: string) => Promise<HistoryItem[]>
+        clearHistory: () => Promise<void>
+        favorites: () => Promise<FavoriteItem[]>
+        addFavorite: (item: FavoriteItem) => Promise<FavoriteItem[]>
+        removeFavorite: (siteId: string, vodId: string) => Promise<FavoriteItem[]>
+      }
+      live: (refresh?: boolean) => Promise<LiveGroup[]>
+      win: {
+        min: () => Promise<void>
+        max: () => Promise<void>
+        close: () => Promise<void>
+        state: () => Promise<{ maximized: boolean; fullScreen: boolean }>
+        onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => () => void
+      }
+    }
+  }
+}
+
+export {}

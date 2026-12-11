@@ -1,0 +1,57 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { IPC } from '@shared/types'
+
+const api = {
+  info: () => ipcRenderer.invoke(IPC.info),
+  settings: {
+    get: () => ipcRenderer.invoke(IPC.settingsGet),
+    set: (patch: unknown) => ipcRenderer.invoke(IPC.settingsSet, patch)
+  },
+  subs: {
+    list: () => ipcRenderer.invoke(IPC.subsList),
+    add: (url: string, name?: string) => ipcRenderer.invoke(IPC.subsAdd, url, name),
+    remove: (id: string) => ipcRenderer.invoke(IPC.subsRemove, id),
+    toggle: (id: string, enabled: boolean) => ipcRenderer.invoke(IPC.subsToggle, id, enabled),
+    sync: (id: string) => ipcRenderer.invoke(IPC.subsSync, id),
+    syncAll: () => ipcRenderer.invoke(IPC.subsSyncAll)
+  },
+  home: () => ipcRenderer.invoke(IPC.home),
+  search: (wd: string, streamId?: string) => ipcRenderer.invoke(IPC.search, wd, streamId),
+  onSearchChunk: (fn: (streamId: string, bundles: unknown[]) => void) => {
+    const handler = (_e: unknown, streamId: string, bundles: unknown[]): void => fn(streamId, bundles)
+    ipcRenderer.on(IPC.searchChunk, handler)
+    return () => ipcRenderer.off(IPC.searchChunk, handler)
+  },
+  detail: (siteId: string, vodId: string) => ipcRenderer.invoke(IPC.detail, siteId, vodId),
+  play: (siteId: string, vodId: string) => ipcRenderer.invoke(IPC.play, siteId, vodId),
+  others: (siteId: string, vodId: string, name: string) =>
+    ipcRenderer.invoke(IPC.others, siteId, vodId, name),
+  danmaku: (name: string, epLabel: string, epIndex: number) =>
+    ipcRenderer.invoke(IPC.danmaku, name, epLabel, epIndex),
+  resolve: (url: string, referer?: string) => ipcRenderer.invoke(IPC.resolve, url, referer),
+  library: {
+    history: () => ipcRenderer.invoke(IPC.historyList),
+    record: (item: unknown) => ipcRenderer.invoke(IPC.historyRecord, item),
+    removeHistory: (siteId: string, vodId: string) => ipcRenderer.invoke(IPC.historyRemove, siteId, vodId),
+    clearHistory: () => ipcRenderer.invoke(IPC.historyClear),
+    favorites: () => ipcRenderer.invoke(IPC.favList),
+    addFavorite: (item: unknown) => ipcRenderer.invoke(IPC.favAdd, item),
+    removeFavorite: (siteId: string, vodId: string) => ipcRenderer.invoke(IPC.favRemove, siteId, vodId)
+  },
+  live: (refresh?: boolean) => ipcRenderer.invoke(IPC.live, refresh),
+  win: {
+    min: () => ipcRenderer.invoke(IPC.winMin),
+    max: () => ipcRenderer.invoke(IPC.winMax),
+    close: () => ipcRenderer.invoke(IPC.winClose),
+    state: () => ipcRenderer.invoke(IPC.winState),
+    onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => {
+      const handler = (_e: unknown, s: { maximized: boolean; fullScreen: boolean }): void => fn(s)
+      ipcRenderer.on(IPC.winStateChanged, handler)
+      return () => ipcRenderer.off(IPC.winStateChanged, handler)
+    }
+  }
+}
+
+contextBridge.exposeInMainWorld('api', api)
+
+export type PreloadApi = typeof api
