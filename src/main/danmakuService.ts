@@ -5,19 +5,19 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const BASE = process.env['SMX_DANMAKU_BASE'] ?? 'http://127.0.0.1:9321'
 
-/** 可能的弹幕服务安装位置：App 自带、本机「本地服务」目录 */
+/** 可能的弹幕服务安装位置：App 自带、安装目录、本机「本地服务」目录 */
 function serviceDirs(): string[] {
   const dirs: string[] = []
   const env = process.env['SMX_DANMAKU_DIR']
   if (env) dirs.push(env)
   if (process.resourcesPath) dirs.push(join(process.resourcesPath, 'danmu'))
+  // 安装目录下放一份（绿色版手动丢进去也能用）
+  dirs.push(join(dirname(process.execPath), 'danmu'))
   dirs.push(join(process.env['ProgramFiles'] ?? 'C:\\Program Files', '本地服务'))
-  dirs.push('E:\\Program Files\\本地服务')
-  dirs.push('E:\\Program Files\\MovieSMX\\danmu')
   dirs.push(join(process.env['APPDATA'] ?? '', 'MovieSMX', 'danmu'))
   return dirs.filter((d) => d && existsSync(d))
 }
@@ -55,14 +55,20 @@ export function ensureDanmakuService(): Promise<boolean> {
     for (const dir of serviceDirs()) {
       const exe = nodeExe(dir)
       const entry = join(dir, 'danmu-api', 'danmu_api', 'server.js')
-      if (!exe || !existsSync(entry)) continue
+      if (!existsSync(entry)) continue
+      // 没带 node 运行时（安装包内置的那种）就用 App 自己的 Electron 当 node 跑
+      const useSelf = !exe
       try {
-        const child = spawn(exe, [entry], {
+        const child = spawn(useSelf ? process.execPath : (exe as string), [entry], {
           cwd: join(dir, 'danmu-api'),
           windowsHide: true,
           detached: true,
           stdio: 'ignore',
-          env: { ...process.env, TOKEN: process.env['DANMU_TOKEN'] ?? '87654321' }
+          env: {
+            ...process.env,
+            ...(useSelf ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+            TOKEN: process.env['DANMU_TOKEN'] ?? '87654321'
+          }
         })
         child.unref()
       } catch {

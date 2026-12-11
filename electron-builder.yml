@@ -23,6 +23,9 @@ extraResources:
     to: icon.ico
   - from: build/tray.png
     to: tray.png
+  # 弹幕服务随包带走，别的电脑装完直接有弹幕
+  - from: build/danmu
+    to: danmu
 
 win:
   icon: build/icon.ico

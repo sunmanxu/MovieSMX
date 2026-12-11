@@ -2,6 +2,13 @@
 
 > 公开发布版本号从 **1.0.0** 起算；下面的 2.x 是内部迭代编号，功能都包含在 1.0.0 里。
 
+## v1.0.1
+
+**弹幕开箱可用**
+- 弹幕服务（danmu-api）直接打进安装包，别的电脑装完第一次开 App 就自动起服务，不用再手动放一份
+- App 自带 Electron 当 node 跑弹幕服务，不再需要额外塞一个 80MB 的 node.exe
+- 弹幕服务查找顺序改为：`SMX_DANMAKU_DIR` → 安装目录 `resources\danmu` → exe 同级 `danmu` → `Program Files\本地服务` → `%APPDATA%\MovieSMX\danmu`，去掉了原来写死的 E 盘路径
+
 ## v1.0.0
 
 首个公开发布版本。
