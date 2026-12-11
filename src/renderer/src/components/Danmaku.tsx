@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react'
 import type Artplayer from 'artplayer'
 import type { DanmakuItem } from '@shared/types'
+import { dmArea } from '@/lib/danmaku'
 
 interface Props {
   art: Artplayer | null
   items: DanmakuItem[]
   enabled: boolean
   opacity: number
-  area: 'half' | 'full' | 'quarter'
+  /** 显示区域：占画面高度的比例，0.25~1 */
+  area: number
   /** 字号 px */
   fontSize: number
   /** 行间距倍数 */
@@ -147,8 +149,8 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
   return (
     <div
       ref={layerRef}
-      className={`dm-layer${area === 'full' ? ' full' : ''}${area === 'quarter' ? ' quarter' : ''}`}
-      style={{ opacity }}
+      className="dm-layer"
+      style={{ opacity, height: `${dmArea(area) * 74}%` }}
       aria-hidden
     />
   )

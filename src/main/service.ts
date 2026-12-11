@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoNext: true,
   danmaku: true,
   danmakuOpacity: 0.85,
-  danmakuArea: 'half',
+  danmakuArea: 0.5,
   danmakuFontSize: 25,
   danmakuLineGap: 1.6,
   danmakuSpeed: 150

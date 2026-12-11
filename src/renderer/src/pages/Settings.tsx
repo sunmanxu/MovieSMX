@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Icon } from '@/components/Icon'
+import { dmArea } from '@/lib/danmaku'
 import {
   addSub,
   loadSubs,
@@ -197,15 +198,15 @@ export function Settings(): JSX.Element {
               <div className="seg">
                 <button
                   type="button"
-                  className={settings.danmakuArea !== 'full' ? 'on' : ''}
-                  onClick={() => updateSettings({ danmakuArea: 'half' })}
+                  className={dmArea(settings.danmakuArea) < 1 ? 'on' : ''}
+                  onClick={() => updateSettings({ danmakuArea: 0.5 })}
                 >
                   上半屏
                 </button>
                 <button
                   type="button"
-                  className={settings.danmakuArea === 'full' ? 'on' : ''}
-                  onClick={() => updateSettings({ danmakuArea: 'full' })}
+                  className={dmArea(settings.danmakuArea) >= 1 ? 'on' : ''}
+                  onClick={() => updateSettings({ danmakuArea: 1 })}
                 >
                   满屏
                 </button>

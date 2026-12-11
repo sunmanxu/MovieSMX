@@ -1507,49 +1507,73 @@ a.section-more:hover {
   font-size: 12.5px;
 }
 
-/* 弹幕按钮：方框里一个「弹」字，右下角挂勾/齿轮角标 */
+/* 上一集 / 下一集：只有图标，没有文字 */
+.art-video-player .art-control .mx-ctl-ico {
+  padding: 0 7px;
+}
+
+/* 弹幕按钮：圆角方框 + 「弹」字，右下角压一枚小徽章 */
 .art-video-player .art-control .mx-dm-ic {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 19px;
-  border: 1.4px solid currentColor;
-  border-radius: 4.5px;
-  line-height: 1;
+  width: 23px;
+  height: 21px;
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  border-radius: 6.5px;
+  background: rgba(255, 255, 255, 0.055);
+  transition: background 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.art-video-player .art-control:hover .mx-dm-ic {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.62);
 }
 
 .art-video-player .art-control .mx-dm-ic > i {
-  font-size: 12px;
+  font-size: 12.5px;
   font-style: normal;
   font-weight: 600;
+  line-height: 1;
 }
 
 .art-video-player .art-control .mx-dm-ic .mx-dm-flag {
   position: absolute;
-  right: -5px;
-  bottom: -4px;
+  right: -6.5px;
+  bottom: -5.5px;
   display: grid;
   place-items: center;
-  width: 12px;
-  height: 12px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
-  background: #14161a;
-  color: #98a2b3;
-  font-style: normal;
+  box-shadow: 0 0 0 1.5px rgba(12, 13, 16, 0.92);
+  transition: background 160ms var(--ease), color 160ms var(--ease), transform 320ms var(--ease);
+}
+
+.art-video-player .art-control .mx-dm-flag.switch {
+  background: #3a3f4a;
+  color: #c9d1e0;
 }
 
 .art-video-player .art-control .mx-dm-ic.on .mx-dm-flag.switch {
-  color: #7cb0ff;
+  background: linear-gradient(180deg, #5fa0ff, #3b82f6);
+  color: #fff;
 }
 
-.art-video-player .art-control .mx-dm-ic .mx-dm-flag.gear {
-  color: #c7cede;
+.art-video-player .art-control .mx-dm-flag.gear {
+  background: #2a2f39;
+  color: #d3dae8;
 }
 
-.art-video-player .art-control.mx-off .mx-dm-ic .mx-dm-flag.switch {
-  color: #6b7280;
+/* 齿轮 hover 转一下，设不设置一眼就分得清 */
+.art-video-player .art-control:hover .mx-dm-ic.gear .mx-dm-flag {
+  transform: rotate(90deg);
+}
+
+/* 弹幕关掉时只变淡，仍然可以点回去（权重压过 Artplayer 自己的 .75） */
+.art-video-player .art-controls .art-control.mx-dm-off {
+  opacity: 0.42;
 }
 
 .art-video-player .art-control.mx-on {
@@ -1741,15 +1765,12 @@ a.section-more:hover {
   left: 0;
   right: 0;
   top: 56px;
-  height: 34%;
+  /* 高度由面板里的「显示区域」内联写入 */
+  height: 37%;
   overflow: hidden;
   pointer-events: none;
   z-index: 30;
   transition: opacity 180ms var(--ease);
-}
-
-.dm-layer.full {
-  height: 74%;
 }
 
 .dm-item {
@@ -2934,25 +2955,6 @@ a.section-more:hover {
   cursor: pointer;
 }
 
-.dmx-seg {
-  display: flex;
-  gap: 4px;
-}
-
-.dmx-seg > button {
-  flex: 1;
-  height: 26px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  font-size: 12px;
-  color: var(--text-3);
-}
-
-.dmx-seg > button.on {
-  background: rgba(59, 130, 246, 0.24);
-  color: #cfe0ff;
-}
-
 .dmx-card.dmx-row {
   display: flex;
   align-items: center;
@@ -3015,8 +3017,4 @@ a.section-more:hover {
 .dm-foot {
   font-size: 11px;
   color: var(--text-4);
-}
-
-.dm-layer.quarter {
-  height: 22%;
 }

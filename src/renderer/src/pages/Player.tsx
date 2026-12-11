@@ -7,6 +7,7 @@ import type { DanmakuResult, PlayPayload, Vod } from '@shared/types'
 import { Icon } from '@/components/Icon'
 import { Danmaku } from '@/components/Danmaku'
 import { fmtTime, lineLabel } from '@/lib/format'
+import { dmAreaPct } from '@/lib/danmaku'
 import { recordHistory, updateSettings, useStore } from '@/store'
 
 /** m3u8 走 hls.js，并带上 Referer（不少 CDN 会校验来源） */
@@ -96,29 +97,37 @@ function ctlHtml(icon: keyof typeof ICON_PATH, label: string): string {
   return `<span class="mx-ctl">${svg}<span class="mx-ctl-txt">${label}</span></span>`
 }
 
-/** 齿轮角标（设置按钮右下角） */
+/** 只有图标的按钮（上一集 / 下一集） */
+function ctlIcon(icon: keyof typeof ICON_PATH): string {
+  const svg = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATH[icon]}</svg>`
+  return `<span class="mx-ctl mx-ctl-ico">${svg}</span>`
+}
+
+/** 齿轮角标（设置按钮右下角）：大内环 + 短粗齿，缩到 12px 也读得出齿轮 */
 const GEAR =
-  '<circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3M5.4 5.4l2.1 2.1M16.5 16.5l2.1 2.1M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1"/>'
+  '<circle cx="12" cy="12" r="4.3" stroke-width="2.9"/><path d="M12 2.6v2.5M12 18.9v2.5M2.6 12h2.5M18.9 12h2.5M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8" stroke-width="2.7"/>'
 const DM_CHECK = '<path d="m5 12.5 4.5 4.5L19 7"/>'
 const DM_CROSS = '<path d="M6 6l12 12M18 6 6 18"/>'
 
 /** 开关按钮右下角的小标记：开对勾、关斜杠 */
 function dmFlagSvg(on: boolean): string {
-  return `<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">${
+  return `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">${
     on ? DM_CHECK : DM_CROSS
   }</svg>`
 }
 
 /**
- * 弹幕按钮：方框里一个「弹」字，右下角挂角标——
- * 开关按钮挂对勾（关掉时变斜杠），设置按钮挂齿轮。
+ * 弹幕按钮：圆角方框里一个「弹」字，右下角压一枚小徽章——
+ * 开关挂对勾（关掉变斜杠），设置挂齿轮（hover 会转）。
  */
 function dmCtlHtml(kind: 'switch' | 'gear', on: boolean): string {
   const mark =
     kind === 'gear'
-      ? `<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">${GEAR}</svg>`
+      ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-linecap="round">${GEAR}</svg>`
       : dmFlagSvg(on)
-  return `<span class="mx-ctl"><span class="mx-dm-ic${on && kind === 'switch' ? ' on' : ''}"><i>弹</i><em class="mx-dm-flag ${kind}">${mark}</em></span></span>`
+  return `<span class="mx-ctl"><span class="mx-dm-ic${on && kind === 'switch' ? ' on' : ''}${
+    kind === 'gear' ? ' gear' : ''
+  }"><i>弹</i><em class="mx-dm-flag ${kind}">${mark}</em></span></span>`
 }
 
 /** 面板里的一条滑杆设置 */
@@ -325,7 +334,9 @@ export function Player(): JSX.Element {
     mark(ctlRef.current.mxPrev, false, prev < 0)
     mark(ctlRef.current.mxNext, false, next < 0)
     mark(ctlRef.current.mxEp, drawer, false)
-    mark(ctlRef.current.mxDm, false, !dmOn)
+    // 弹幕开关关掉时只变淡，不能变成不可点
+    ctlRef.current.mxDm?.classList.remove('mx-on', 'mx-off')
+    ctlRef.current.mxDm?.classList.toggle('mx-dm-off', !dmOn)
     const ic = ctlRef.current.mxDm?.querySelector('.mx-dm-ic')
     ic?.classList.toggle('on', dmOn)
     const flag = ctlRef.current.mxDm?.querySelector('.mx-dm-flag')
@@ -456,10 +467,10 @@ export function Player(): JSX.Element {
         })
         if (el) ctlRef.current[name] = el
       }
-      mountCtl('mxPrev', 5, 'left', ctlHtml('skipPrev', '上一集'), '上一集', () => {
+      mountCtl('mxPrev', 5, 'left', ctlIcon('skipPrev'), '上一集', () => {
         if (live.current.prev >= 0) goTo(lineIndex, live.current.prev)
       })
-      mountCtl('mxNext', 15, 'left', ctlHtml('skipNext', '下一集'), '下一集', () => {
+      mountCtl('mxNext', 15, 'left', ctlIcon('skipNext'), '下一集', () => {
         if (live.current.next >= 0) goTo(lineIndex, live.current.next)
       })
       mountCtl('mxEp', 5, 'right', ctlHtml('layers', '选集'), '选集', () => setDrawer((v) => !v))
@@ -547,7 +558,7 @@ export function Player(): JSX.Element {
         items={dm?.comments ?? []}
         enabled={dmOn && Boolean(dm?.ok)}
         opacity={settings.danmakuOpacity ?? 0.85}
-        area={settings.danmakuArea ?? 'half'}
+        area={settings.danmakuArea ?? 0.5}
         fontSize={settings.danmakuFontSize ?? 25}
         lineGap={settings.danmakuLineGap ?? 1.6}
         speed={settings.danmakuSpeed ?? 150}
@@ -613,29 +624,15 @@ export function Player(): JSX.Element {
                 unit="%"
                 onChange={(v) => updateSettings({ danmakuOpacity: v / 100 })}
               />
-              <div className="dmx-card">
-                <div className="dmx-card-head">
-                  <span>显示区域</span>
-                </div>
-                <div className="dmx-seg">
-                  {(
-                    [
-                      { k: 'full' as const, label: '全屏' },
-                      { k: 'half' as const, label: '半屏' },
-                      { k: 'quarter' as const, label: '1/4' }
-                    ]
-                  ).map((a) => (
-                    <button
-                      type="button"
-                      key={a.k}
-                      className={(settings.danmakuArea ?? 'half') === a.k ? 'on' : ''}
-                      onClick={() => updateSettings({ danmakuArea: a.k })}
-                    >
-                      {a.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <DmxSlider
+                label="显示区域"
+                value={dmAreaPct(settings.danmakuArea)}
+                min={25}
+                max={100}
+                step={5}
+                unit="%"
+                onChange={(v) => updateSettings({ danmakuArea: v / 100 })}
+              />
               <DmxSlider
                 label="行间距"
                 value={Number((settings.danmakuLineGap ?? 1.6).toFixed(1))}
