@@ -32,6 +32,19 @@ const api = {
   danmaku: (name: string, epLabel: string, epIndex: number) =>
     ipcRenderer.invoke(IPC.danmaku, name, epLabel, epIndex),
   resolve: (url: string, referer?: string) => ipcRenderer.invoke(IPC.resolve, url, referer),
+  meta: {
+    detail: (name: string, year: string) => ipcRenderer.invoke(IPC.metaDetail, name, year),
+    comments: (name: string, year: string) => ipcRenderer.invoke(IPC.metaComments, name, year),
+    touch: (name: string, year: string) => ipcRenderer.invoke(IPC.metaTouch, name, year),
+    onRating: (fn: (hint: { key: string; douban?: number; doubanCount?: number; tomato?: number }) => void) => {
+      const handler = (
+        _e: unknown,
+        hint: { key: string; douban?: number; doubanCount?: number; tomato?: number }
+      ): void => fn(hint)
+      ipcRenderer.on(IPC.metaRating, handler)
+      return () => ipcRenderer.off(IPC.metaRating, handler)
+    }
+  },
   library: {
     history: () => ipcRenderer.invoke(IPC.historyList),
     record: (item: unknown) => ipcRenderer.invoke(IPC.historyRecord, item),

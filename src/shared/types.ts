@@ -58,6 +58,71 @@ export interface VodDetail extends Vod {
   lines: PlayLine[]
 }
 
+/* ------------------------------------------------------- 豆瓣 / 烂番茄资料 */
+
+export interface Credit {
+  name: string
+  avatar?: string
+  role?: string
+}
+
+export interface DoubanMeta {
+  id: string
+  title: string
+  year: string
+  rating: number
+  ratingCount: number
+  stars: number
+  genres: string[]
+  countries: string[]
+  durations: string[]
+  pubdate: string
+  languages: string[]
+  directors: Credit[]
+  actors: Credit[]
+  intro: string
+  aka: string[]
+  originalTitle: string
+  isTv: boolean
+  url: string
+  pic: string
+}
+
+export interface TomatoMeta {
+  title: string
+  year: string
+  critics: number
+  url: string
+}
+
+export interface FilmMeta {
+  key: string
+  name: string
+  year: string
+  douban?: DoubanMeta
+  tomato?: TomatoMeta
+  /** 抓详情时顺手存下的热门短评 */
+  comments?: DoubanComment[]
+  at: number
+}
+
+/** 海报角标用的轻量评分 */
+export interface RatingHint {
+  key: string
+  douban?: number
+  doubanCount?: number
+  tomato?: number
+}
+
+export interface DoubanComment {
+  user: string
+  avatar: string
+  rating: number
+  text: string
+  votes: number
+  at: string
+}
+
 /** 同名影片在各站点的分布，用于「换片源」 */
 export interface VodBundle {
   name: string
@@ -159,7 +224,7 @@ export interface AppSettings {
   /** 弹幕不透明度 0~1 */
   danmakuOpacity: number
   /** 弹幕铺满画面还是只占上半屏 */
-  danmakuArea: 'half' | 'full'
+  danmakuArea: 'half' | 'full' | 'quarter'
 }
 
 export interface AppInfo {
@@ -210,6 +275,10 @@ export interface UpdateProgress {
 
 export const IPC = {
   info: 'app:info',
+  metaTouch: 'meta:touch',
+  metaDetail: 'meta:detail',
+  metaComments: 'meta:comments',
+  metaRating: 'meta:rating',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
   updateInstall: 'update:install',

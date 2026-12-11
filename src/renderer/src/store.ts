@@ -5,7 +5,7 @@ import type {
   FavoriteItem,
   HistoryGroup,
   HistoryItem,
-  HomeSection,
+  RatingHint,
   Subscription
 } from '@shared/types'
 
@@ -16,11 +16,9 @@ interface State {
   subs: Subscription[]
   history: HistoryGroup[]
   favorites: FavoriteItem[]
-  home: HomeSection[]
-  homeLoading: boolean
-  homeLoaded: boolean
   syncing: boolean
   toast: string
+  ratings: Record<string, RatingHint>
 }
 
 const initial: State = {
@@ -30,11 +28,9 @@ const initial: State = {
   subs: [],
   history: [],
   favorites: [],
-  home: [],
-  homeLoading: false,
-  homeLoaded: false,
   syncing: false,
-  toast: ''
+  toast: '',
+  ratings: {}
 }
 
 let state: State = initial
@@ -79,7 +75,23 @@ export async function init(): Promise<void> {
     window.api.subs.list()
   ])
   set({ info, settings, subs, ready: true })
-  void Promise.all([loadLibrary(), loadHome()])
+  // 海报角标：后台查到的评分随时补进来
+  window.api.meta.onRating((hint) => {
+    set({ ratings: { ...state.ratings, [hint.key]: hint } })
+  })
+  void loadLibrary()
+}
+
+/** 卡片露头时喊一声：有缓存立刻回来，没有就在后台慢慢查 */
+export async function touchRating(name: string, year: string): Promise<void> {
+  try {
+    const hint = await window.api.meta.touch(name, year)
+    if (hint && !state.ratings[hint.key]) {
+      set({ ratings: { ...state.ratings, [hint.key]: hint } })
+    }
+  } catch {
+    /* 查不到就算了，角标不显示 */
+  }
 }
 
 export async function loadSubs(): Promise<void> {
@@ -107,7 +119,6 @@ export async function syncSub(id: string): Promise<void> {
     await window.api.subs.sync(id)
     await loadSubs()
     toast('同步完成')
-    await loadHome(true)
   } catch (err) {
     toast(`同步失败：${(err as Error).message}`)
   } finally {
@@ -121,36 +132,8 @@ export async function syncAll(): Promise<void> {
     await window.api.subs.syncAll()
     await loadSubs()
     toast('全部订阅已刷新')
-    await loadHome(true)
   } finally {
     set({ syncing: false })
-  }
-}
-
-export async function loadHome(force = false): Promise<void> {
-  if (state.homeLoading) return
-  if (state.homeLoaded && !force) return
-  set({ homeLoading: true })
-  try {
-    const home = await window.api.home()
-    // 拿回来是空的（站点全挂了）就别把已经铺好的旧片单清掉
-    if (home.length || !state.home.length) set({ home })
-    set({ homeLoaded: true })
-  } catch (err) {
-    toast(`首页加载失败：${(err as Error).message}`)
-  } finally {
-    set({ homeLoading: false })
-  }
-}
-
-/** 上次退出前存下的首页片单，只用来先把页面铺满，随后照样刷新 */
-export async function loadHomeCached(): Promise<void> {
-  if (state.home.length) return
-  try {
-    const home = await window.api.homeCached()
-    if (home.length && !state.home.length) set({ home })
-  } catch {
-    /* 没有缓存就算了 */
   }
 }
 

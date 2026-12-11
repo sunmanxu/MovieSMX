@@ -1,0 +1,547 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DoubanComment, DoubanMeta, FilmMeta, RatingHint, TomatoMeta } from '@shared/types'
+import { metaKey } from '@shared/metakey'
+import { dataDir } from './store'
+
+/**
+ * 影片资料：豆瓣（评分/简介/类型/短评）+ 烂番茄（新鲜度）。
+ * 两边都没有公开 API：豆瓣走手机版 HTML（rexxar 的 JSON 接口对同一 IP 限流，
+ * 一多就 subject_ip_rate_limit），烂番茄走搜索页。结果全量落盘缓存，
+ * 一部片一辈子只查一次，请求串行限速，别把人家惹毛。
+ */
+
+const UA_PC =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const UA_MOBILE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+
+const TTL = 30 * 86400_000
+const MAX_ENTRIES = 6000
+
+interface Store {
+  [key: string]: FilmMeta
+}
+
+let db: Store | null = null
+let saveTimer: NodeJS.Timeout | undefined
+
+function file(): string {
+  return join(dataDir(), 'meta.json')
+}
+
+function load(): Store {
+  if (db) return db
+  try {
+    if (existsSync(file())) db = JSON.parse(readFileSync(file(), 'utf8')) as Store
+  } catch {
+    db = null
+  }
+  if (!db) db = {}
+  return db
+}
+
+function persist(): void {
+  if (saveTimer) return
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined
+    const all = load()
+    const keys = Object.keys(all)
+    if (keys.length > MAX_ENTRIES) {
+      keys
+        .sort((a, b) => (all[a].at ?? 0) - (all[b].at ?? 0))
+        .slice(0, keys.length - MAX_ENTRIES)
+        .forEach((k) => delete all[k])
+    }
+    try {
+      mkdirSync(dataDir(), { recursive: true })
+      writeFileSync(file(), JSON.stringify(all))
+    } catch {
+      /* 写不进去就下次再说 */
+    }
+  }, 1500)
+}
+
+/* ------------------------------------------------------------ 限速小队列 */
+
+let running = 0
+/** 详情页优先插队，海报角标慢慢排队，否则点开一部片要等 40 张卡查完 */
+const qHigh: (() => void)[] = []
+const qLow: (() => void)[] = []
+const GAP = 620
+let lastAt = 0
+
+async function slot(high = false): Promise<void> {
+  if (running >= 1) await new Promise<void>((r) => (high ? qHigh : qLow).push(r))
+  running++
+  const wait = GAP - (Date.now() - lastAt)
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+  lastAt = Date.now()
+}
+
+function free(): void {
+  running--
+  const next = qHigh.shift() ?? qLow.shift()
+  if (next) next()
+}
+
+async function getText(url: string, referer: string, mobile = false, timeout = 12000): Promise<string> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeout)
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'user-agent': mobile ? UA_MOBILE : UA_PC,
+        referer,
+        accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8'
+      },
+      signal: ctl.signal
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await res.text()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/* ------------------------------------------------------------- HTML 小工具 */
+
+function decode(s: string): string {
+  return s
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
+}
+
+function text(html: string): string {
+  return decode(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+  ).trim()
+}
+
+function normTitle(s: string): string {
+  return s
+    .replace(/[\s·:：\-—_,，.。!！?？'"“”‘’()（）[\]【】]/g, '')
+    .replace(/第[一二三四五六七八九十\d]+季/g, '')
+    .toLowerCase()
+}
+
+/* ------------------------------------------------------------ 豆瓣：搜索 */
+
+interface Cand {
+  id: string
+  title: string
+  score: number
+  /** 搜索结果里就带着评分，拿角标不用再进详情页 */
+  rating: number
+  count: number
+}
+
+function yearOf(raw: string): number {
+  const n = Number(raw) || 0
+  const thisYear = new Date().getFullYear()
+  // 采集站给的年份经常是抓取年份（今年），这种就别拿来比了
+  return n >= 1900 && n <= thisYear ? n : 0
+}
+
+/** 手机版搜索结果页带 id + 标题；json 那个 suggest 接口现在对本机 IP 一律回空数组 */
+async function doubanSearch(name: string): Promise<Cand[]> {
+  const html = await getText(
+    `https://m.douban.com/search/?query=${encodeURIComponent(name)}`,
+    'https://m.douban.com/search/',
+    true,
+    12000
+  )
+  const want = normTitle(name)
+  const out: Cand[] = []
+  for (const seg of html.split('/movie/subject/').slice(1)) {
+    const id = /^(\d+)/.exec(seg)?.[1]
+    if (!id || out.some((o) => o.id === id)) continue
+    const title = decode(/class="subject-title">([^<]+)</.exec(seg)?.[1] ?? '').trim()
+    if (!title) continue
+    const t = normTitle(title)
+    let score = 0
+    if (t === want) score = 120
+    else if (t.startsWith(want) || want.startsWith(t)) score = 85
+    else if (t.includes(want) || want.includes(t)) score = 45
+    if (!score) continue
+    // 分数写在 data-rating（79.0 这种百分制）或 <span>7.9</span>
+    let rating = 0
+    const dr = /data-rating="([\d.]+)"/.exec(seg)?.[1]
+    if (dr) rating = Math.round((Number(dr) / 10) * 10) / 10
+    if (!rating) {
+      const p = /<p class="rating">([\s\S]{0,900}?)<\/p>/.exec(seg)?.[1] ?? ''
+      const m = /<span>(\d\.\d)<\/span>/.exec(p)?.[1]
+      if (m) rating = Number(m)
+    }
+    out.push({ id, title, score, rating, count: 0 })
+  }
+  out.sort((a, b) => b.score - a.score)
+  return out.slice(0, 4)
+}
+
+/* --------------------------------------------------------- 豆瓣：详情页 */
+
+const COUNTRY_RE =
+  /^(中国大陆|中国|美国|日本|韩国|英国|法国|德国|中国香港|中国台湾|香港|台湾|印度|泰国|加拿大|澳大利亚|西班牙|意大利|俄罗斯|巴西|墨西哥|瑞典|丹麦|挪威|芬兰|荷兰|比利时|波兰|土耳其|伊朗|以色列|新西兰|阿根廷|智利|奥地利|瑞士|爱尔兰|葡萄牙|希腊|乌克兰|捷克|匈牙利|冰岛|南非|埃及|越南|新加坡|马来西亚|菲律宾|印度尼西亚|巴基斯坦|哥伦比亚|秘鲁|罗马尼亚|保加利亚|塞尔维亚|克罗地亚|斯洛文尼亚|斯洛伐克|立陶宛|拉脱维亚|爱沙尼亚|卢森堡|摩纳哥|冰岛)$/
+
+function parseSubject(html: string, id: string): DoubanMeta | null {
+  const title = /<div class="sub-title">([^<]+)<\/div>/.exec(html)?.[1]
+  if (!title) return null
+  const titleText = decode(title.trim())
+  const original = decode(/<div class="sub-original-title">([^<]+)<\/div>/.exec(html)?.[1]?.trim() ?? '')
+
+  const metaRaw = /<div class="sub-meta">([\s\S]{0,400}?)<\/div>/.exec(html)?.[1] ?? ''
+  const metaText = text(metaRaw)
+  const parts = metaText
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  const countries: string[] = []
+  const genres: string[] = []
+  const durations: string[] = []
+  let pubdate = ''
+  let metaYear = ''
+  for (const p of parts) {
+    if (/^片长/.test(p)) durations.push(p.replace(/^片长/, '').trim())
+    else if (/上映/.test(p)) {
+      const d = (p.match(/\d{4}(-\d{2}(-\d{2})?)?/) ?? [])[0] ?? ''
+      if (d) pubdate = d
+      if (!metaYear && d.length >= 4) metaYear = d.slice(0, 4)
+    } else if (/^\d{4}$/.test(p)) {
+      if (!metaYear) metaYear = p
+    } else if (COUNTRY_RE.test(p)) {
+      countries.push(p)
+    } else if (p.length <= 8) {
+      genres.push(p)
+    }
+  }
+
+  const rating = Number(/itemprop="ratingValue" content="([\d.]+)"/.exec(html)?.[1] ?? 0) || 0
+  const count = Number(/itemprop="reviewCount" content="(\d+)"/.exec(html)?.[1] ?? 0) || 0
+  const pic = decode(/itemprop="image" content="([^"]+)"/.exec(html)?.[1] ?? '')
+  const introBlock = /<section class="subject-intro">[\s\S]*?<div class="bd">([\s\S]*?)<\/div>\s*<\/section>/.exec(
+    html
+  )?.[1]
+  const intro = introBlock ? text(introBlock).replace(/\n+/g, '\n') : ''
+  const origYear = /（(\d{4})）/.exec(original)?.[1] ?? ''
+
+  return {
+    id,
+    title: titleText,
+    year: origYear || metaYear,
+    rating,
+    ratingCount: count,
+    stars: Math.round(rating / 2),
+    genres,
+    countries,
+    durations,
+    pubdate,
+    languages: [],
+    directors: [],
+    actors: [],
+    intro,
+    aka: [],
+    originalTitle: original.replace(/（\d{4}）$/, '').replace(titleText, '').trim(),
+    isTv: /电视剧|剧集/.test(metaText) || /class="sub-title"[^>]*>.*(第.*季|全\d+集)/.test(html),
+    url: `https://movie.douban.com/subject/${id}/`,
+    pic
+  }
+}
+
+/** 手机版页面里的影评/短评列表（热门在前） */
+function parseComments(html: string, limit = 12): DoubanComment[] {
+  const out: DoubanComment[] = []
+  const blocks = html.split('class="user-info"').slice(1)
+  for (const b of blocks) {
+    if (out.length >= limit) break
+    const user = decode(/class="user-name">([^<]+)</.exec(b)?.[1] ?? '').trim()
+    if (!user) continue
+    const avatar = decode(/<img src="([^"]+)"/.exec(b)?.[1] ?? '')
+    const rating = Math.round((Number(/data-rating="(\d+)"/.exec(b)?.[1] ?? 0) || 0) / 20)
+    const at = (/class="date">([^<]+)</.exec(b)?.[1] ?? '').trim()
+    const head = decode(/<h3>([\s\S]*?)<\/h3>/.exec(b)?.[1] ?? '').trim()
+    const abs = text(/class="abstract[^"]*">([\s\S]*?)<\/p>/.exec(b)?.[1] ?? '')
+    const infoRaw = /class="info">([^<]+)</.exec(b)?.[1] ?? ''
+    const votes = Number((infoRaw.match(/(\d+)\s*有用/) ?? [])[1] ?? 0) || 0
+    const body = [head, abs].filter(Boolean).join('　')
+    if (!body) continue
+    out.push({ user, avatar, rating, text: body, votes, at })
+  }
+  return out
+}
+
+/* ---------------------------------------------------------------- 烂番茄 */
+
+function asciiCandidates(name: string, original: string, aka: string[]): string[] {
+  const out: string[] = []
+  if (/^[\x20-\x7e]+$/.test(original)) out.push(original)
+  for (const a of aka) if (/^[\x20-\x7e]+$/.test(a)) out.push(a)
+  if (/^[\x20-\x7e]+$/.test(name)) out.push(name)
+  return [...new Set(out.map((s) => s.trim()).filter((s) => s.length > 1))]
+}
+
+async function tomatoLookup(queries: string[], year: string): Promise<TomatoMeta | null> {
+  const wantYear = yearOf(year)
+  for (const q of queries.slice(0, 2)) {
+    try {
+      const html = await getText(
+        `https://www.rottentomatoes.com/search?search=${encodeURIComponent(q)}`,
+        'https://www.rottentomatoes.com/',
+        false,
+        12000
+      )
+      interface Row {
+        score: number
+        year: number
+        slug: string
+        title: string
+      }
+      const parsed: Row[] = []
+      for (const row of html.split('search-page-media-row').slice(1)) {
+        const score = /tomatometer-score="(\d+)"/.exec(row)?.[1]
+        const yr = /release-year="(\d{4})"/.exec(row)?.[1] ?? ''
+        const slug = /href="https:\/\/www\.rottentomatoes\.com(\/m\/[^"]+)"/.exec(row)?.[1] ?? ''
+        const t = decode(/alt="([^"]+)"/.exec(row)?.[1] ?? '')
+        if (!score || !slug) continue
+        parsed.push({ score: Number(score), year: Number(yr) || 0, slug, title: t })
+      }
+      if (!parsed.length) continue
+      const want = normTitle(q)
+      const scored = parsed.map((r) => {
+        const t = normTitle(r.title)
+        let score = t === want ? 100 : t.includes(want) || want.includes(t) ? 55 : 0
+        if (wantYear && r.year) score += r.year === wantYear ? 25 : Math.max(0, 12 - Math.abs(r.year - wantYear) * 4)
+        return { r, score }
+      })
+      scored.sort((a, b) => b.score - a.score)
+      const best = scored[0]
+      // 名字对不上多半是别的片，宁可没有
+      if (!best || best.score < 55 || best.r.score <= 0) continue
+      return {
+        title: best.r.title || q,
+        year: String(best.r.year || ''),
+        critics: best.r.score,
+        url: `https://www.rottentomatoes.com${best.r.slug}`
+      }
+    } catch {
+      /* 换下一个名字 */
+    }
+  }
+  return null
+}
+
+/* ------------------------------------------------------------------ 查询 */
+
+const inflight = new Map<string, Promise<FilmMeta>>()
+
+async function fetchMeta(name: string, year: string): Promise<FilmMeta> {
+  const key = metaKey(name, year)
+  const wantYear = yearOf(year)
+  let douban: DoubanMeta | undefined
+  let comments: DoubanComment[] = []
+  try {
+    const cands = await doubanSearch(name)
+    // 精确同名优先，最多核对两部（同名不同年份的重拍片要挑对）
+    const tries = cands.filter((c) => c.score >= 85).slice(0, 2)
+    if (!tries.length && cands.length) tries.push(cands[0])
+    let best: { meta: DoubanMeta; comments: DoubanComment[]; diff: number } | null = null
+    for (const c of tries) {
+      const html = await getText(
+        `https://m.douban.com/movie/subject/${c.id}/`,
+        `https://m.douban.com/movie/subject/${c.id}/`,
+        true,
+        12000
+      )
+      const parsed = parseSubject(html, c.id)
+      if (!parsed) continue
+      const py = Number(parsed.year) || 0
+      const diff = wantYear && py ? Math.abs(py - wantYear) : 0
+      if (!best || diff < best.diff) best = { meta: parsed, comments: parseComments(html), diff }
+      if (diff <= 1) break
+    }
+    // 年份差太远说明是另一部同名片，宁可不给分
+    if (best && (!wantYear || best.diff <= 3)) {
+      douban = best.meta
+      comments = best.comments
+    }
+  } catch {
+    /* 豆瓣挂了就只留烂番茄 */
+  }
+
+  let tomato: TomatoMeta | undefined
+  if (douban) {
+    const queries = asciiCandidates(name, douban.originalTitle, douban.aka)
+    if (queries.length) {
+      try {
+        const t = await tomatoLookup(queries, douban.year || year)
+        if (t) tomato = t
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  const meta: FilmMeta = {
+    key,
+    name,
+    // 采集站的年份常是抓取年份，存豆瓣的年份更靠谱
+    year: douban?.year || year,
+    douban,
+    tomato,
+    comments: comments.length ? comments : undefined,
+    at: Date.now()
+  }
+  load()[key] = meta
+  persist()
+  const h = hintOf(meta)
+  if (h) putScore(h)
+  return meta
+}
+
+export async function metaDetail(name: string, year: string): Promise<FilmMeta | null> {
+  const key = metaKey(name, year)
+  const hit = load()[key]
+  if (hit && Date.now() - hit.at < TTL) return hit
+  const job = inflight.get(key)
+  if (job) return job
+  const p = (async (): Promise<FilmMeta> => {
+    await slot(true)
+    try {
+      return await fetchMeta(name, year)
+    } finally {
+      free()
+      inflight.delete(key)
+    }
+  })()
+  inflight.set(key, p)
+  return p
+}
+
+function hintOf(meta: FilmMeta): RatingHint | null {
+  const out: RatingHint = { key: meta.key }
+  if (meta.douban && meta.douban.rating > 0) {
+    out.douban = meta.douban.rating
+    out.doubanCount = meta.douban.ratingCount
+  }
+  if (meta.tomato && meta.tomato.critics > 0) out.tomato = meta.tomato.critics
+  return out.douban || out.tomato ? out : null
+}
+
+/* ------------------------------------------------- 海报角标的轻量评分缓存 */
+
+/** 搜索结果里就有分，海报墙靠这个，一次请求搞定一部片 */
+interface ScoreStore {
+  [key: string]: RatingHint & { at: number }
+}
+let sdb: ScoreStore | null = null
+let sTimer: NodeJS.Timeout | undefined
+
+function sfile(): string {
+  return join(dataDir(), 'ratings.json')
+}
+
+function loadScores(): ScoreStore {
+  if (sdb) return sdb
+  try {
+    if (existsSync(sfile())) sdb = JSON.parse(readFileSync(sfile(), 'utf8')) as ScoreStore
+  } catch {
+    sdb = null
+  }
+  if (!sdb) sdb = {}
+  return sdb
+}
+
+function saveScores(): void {
+  if (sTimer) return
+  sTimer = setTimeout(() => {
+    sTimer = undefined
+    const all = loadScores()
+    const ks = Object.keys(all)
+    if (ks.length > 12000) {
+      ks.sort((a, b) => (all[a].at ?? 0) - (all[b].at ?? 0))
+        .slice(0, ks.length - 12000)
+        .forEach((k) => delete all[k])
+    }
+    try {
+      mkdirSync(dataDir(), { recursive: true })
+      writeFileSync(sfile(), JSON.stringify(all))
+    } catch {
+      /* ignore */
+    }
+  }, 1500)
+}
+
+function putScore(hint: RatingHint): void {
+  loadScores()[hint.key] = { ...hint, at: Date.now() }
+  saveScores()
+}
+
+/** 只查分数，不抓详情页：一张卡一次请求 */
+async function fetchScore(name: string, year: string): Promise<RatingHint | null> {
+  const cands = await doubanSearch(name)
+  // 精确同名优先，其次前缀命中；都没有就算了
+  const hit = cands.find((c) => c.score >= 120 && c.rating > 0) ?? cands.find((c) => c.score >= 85 && c.rating > 0)
+  if (!hit) return null
+  return { key: metaKey(name, year), douban: hit.rating }
+}
+
+/** 海报墙用：只读缓存，命中就回一个 */
+export function metaHint(name: string, year: string): RatingHint | null {
+  const key = metaKey(name, year)
+  const meta = load()[key]
+  if (meta && Date.now() - meta.at < TTL) {
+    const h = hintOf(meta)
+    if (h) return h
+  }
+  const s = loadScores()[key]
+  if (s && Date.now() - s.at < TTL) return { key, douban: s.douban, doubanCount: s.doubanCount, tomato: s.tomato }
+  return null
+}
+
+const touched = new Set<string>()
+
+/** 卡片露头时调用：没查过的排队去查，查完通过事件推回去 */
+export function metaTouch(name: string, year: string, push: (hint: RatingHint) => void): void {
+  const key = metaKey(name, year)
+  const got = metaHint(name, year)
+  if (got) {
+    push(got)
+    return
+  }
+  if (touched.has(key) || inflight.has(key)) return
+  touched.add(key)
+  const full = load()[key]
+  // 详情页已经查全过的，等它推
+  if (full && Date.now() - full.at < TTL) return
+  void (async (): Promise<RatingHint | null> => {
+    await slot()
+    try {
+      return await fetchScore(name, year)
+    } finally {
+      free()
+    }
+  })()
+    .then((h) => {
+      if (!h) return
+      putScore(h)
+      push(h)
+    })
+    .catch(() => undefined)
+}
+
+/** 短评：详情页展开时直接读缓存（抓详情页时顺手就存下了） */
+export function cachedComments(name: string, year: string): DoubanComment[] {
+  const meta = load()[metaKey(name, year)]
+  return meta?.comments ?? []
+}

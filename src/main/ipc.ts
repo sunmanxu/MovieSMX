@@ -4,6 +4,7 @@ import type { AppSettings, CatKey, FavoriteItem, HistoryItem, UpdateInfo } from 
 import { resolvePlayUrl } from './resolve'
 import { fetchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
+import * as meta from './meta'
 import * as svc from './service'
 
 function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean } {
@@ -65,6 +66,18 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.resolve, async (_e, url: string, referer?: string) => {
     const r = await resolvePlayUrl(url, referer)
     return { ok: r.ok, url: r.url, direct: r.direct, error: r.error, parseName: '页面解析' }
+  })
+
+  // ---- 豆瓣 / 烂番茄
+  ipcMain.handle(IPC.metaDetail, (_e, name: string, year: string) => meta.metaDetail(name, year))
+  ipcMain.handle(IPC.metaComments, (_e, name: string, year: string) => meta.cachedComments(name, year))
+  ipcMain.handle(IPC.metaTouch, (_e, name: string, year: string) => {
+    const cached = meta.metaHint(name, year)
+    if (cached) return cached
+    meta.metaTouch(name, year, (hint) => {
+      if (!win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
+    })
+    return null
   })
 
   // ---- 片库

@@ -99,6 +99,7 @@ export function Player(): JSX.Element {
   const [hint, setHint] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [tab, setTab] = useState<'ep' | 'src'>('ep')
+  const [dmPanel, setDmPanel] = useState(false)
 
   const stageRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
@@ -189,11 +190,15 @@ export function Player(): JSX.Element {
     return () => document.body.classList.remove('cinema')
   }, [lineIndex, epIndex])
 
-  /* Esc：先收抽屉，再退回上一页 */
+  /* Esc：先收弹幕设置，再收抽屉，最后退回上一页 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       if (document.fullscreenElement) return
+      if (dmPanel) {
+        setDmPanel(false)
+        return
+      }
       if (drawer) {
         setDrawer(false)
         return
@@ -202,7 +207,19 @@ export function Player(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drawer, navigate])
+  }, [dmPanel, drawer, navigate])
+
+  /* 点空白处收掉弹幕设置 */
+  useEffect(() => {
+    if (!dmPanel) return
+    const onDown = (e: MouseEvent): void => {
+      const el = e.target as HTMLElement
+      if (el.closest('.dm-panel') || el.closest('.dm-btn')) return
+      setDmPanel(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [dmPanel])
 
   const goTo = useCallback(
     (li: number, ei: number): void => {
@@ -381,45 +398,124 @@ export function Player(): JSX.Element {
         <button type="button" className="glass-btn back" title="返回（Esc）" onClick={() => navigate(-1)}>
           <Icon name="left" size={16} />
         </button>
-        <button
-          type="button"
-          className="glass-btn"
-          disabled={prev < 0}
-          onClick={() => goTo(lineIndex, prev)}
-        >
-          上一集
-        </button>
-        <button
-          type="button"
-          className="glass-btn"
-          disabled={next < 0}
-          onClick={() => goTo(lineIndex, next)}
-        >
-          下一集
-        </button>
         <div className="player-title">
           <span className="pt-name">{detail?.name ?? '加载中'}</span>
           <span className="pt-sub">{episode?.name ?? ''}</span>
         </div>
-        <div className="player-tools">
+      </div>
+
+      {/* 底部工具条：集数切换 + 弹幕 + 选集 */}
+      <div className="player-bottom">
+        <div className="pb-group">
           <button
             type="button"
-            className={`glass-btn${dmOn ? ' on' : ''}`}
-            title={dm?.error ?? (dmOn ? '关闭弹幕' : '打开弹幕')}
-            onClick={() => updateSettings({ danmaku: !dmOn })}
+            className="pb-btn"
+            disabled={prev < 0}
+            onClick={() => goTo(lineIndex, prev)}
+            title="上一集"
           >
-            <Icon name="chat" size={15} />
-            {dm ? (dm.ok ? `弹幕 ${dm.count}` : '无弹幕') : '弹幕'}
+            <Icon name="left" size={15} />
+            <span>上一集</span>
           </button>
           <button
             type="button"
-            className={`glass-btn${drawer ? ' on' : ''}`}
-            onClick={() => setDrawer((v) => !v)}
+            className="pb-btn"
+            disabled={next < 0}
+            onClick={() => goTo(lineIndex, next)}
+            title="下一集"
           >
-            <Icon name="layers" size={15} /> 选集
+            <span>下一集</span>
+            <Icon name="right" size={15} />
+          </button>
+        </div>
+
+        <div className="pb-group">
+          <button
+            type="button"
+            className={`pb-btn dm-btn${dmOn ? ' on' : ''}`}
+            title={`${dm?.error ?? (dmOn ? '关闭弹幕' : '打开弹幕')}（右键弹幕设置）`}
+            onClick={() => updateSettings({ danmaku: !dmOn })}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setDmPanel((v) => !v)
+            }}
+          >
+            <Icon name="chat" size={15} />
+            <span>{dm ? (dm.ok ? `弹幕 ${dm.count}` : '无弹幕') : '弹幕'}</span>
+          </button>
+          <button
+            type="button"
+            className={`pb-btn${drawer ? ' on' : ''}`}
+            onClick={() => setDrawer((v) => !v)}
+            title="选集"
+          >
+            <Icon name="layers" size={15} />
+            <span>选集</span>
           </button>
         </div>
       </div>
+
+      {dmPanel ? (
+        <div className="dm-panel" role="dialog" aria-label="弹幕设置">
+          <div className="dm-head">
+            <span>弹幕设置</span>
+            <button type="button" className="dm-close" onClick={() => setDmPanel(false)} title="关闭">
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+
+          <label className="dm-row dm-toggle">
+            <span>显示弹幕</span>
+            <button
+              type="button"
+              className={`toggle${dmOn ? ' on' : ''}`}
+              onClick={() => updateSettings({ danmaku: !dmOn })}
+              aria-pressed={dmOn}
+            >
+              <span />
+            </button>
+          </label>
+
+          <div className="dm-row">
+            <span>不透明度</span>
+            <input
+              type="range"
+              min={20}
+              max={100}
+              step={5}
+              value={Math.round((settings.danmakuOpacity ?? 0.85) * 100)}
+              onChange={(e) => updateSettings({ danmakuOpacity: Number(e.target.value) / 100 })}
+            />
+            <b>{Math.round((settings.danmakuOpacity ?? 0.85) * 100)}%</b>
+          </div>
+
+          <div className="dm-row">
+            <span>显示区域</span>
+            <div className="seg">
+              {(
+                [
+                  { k: 'full' as const, label: '全屏' },
+                  { k: 'half' as const, label: '半屏' },
+                  { k: 'quarter' as const, label: '1/4' }
+                ]
+              ).map((a) => (
+                <button
+                  type="button"
+                  key={a.k}
+                  className={`seg-item${(settings.danmakuArea ?? 'half') === a.k ? ' on' : ''}`}
+                  onClick={() => updateSettings({ danmakuArea: a.k })}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="dm-foot muted">
+            {dm?.ok ? `本集共 ${dm.count} 条弹幕` : dm?.error || '这一集没找到弹幕'}
+          </div>
+        </div>
+      ) : null}
 
       {hint ? <div className="player-hint">{hint}</div> : null}
       {error ? <div className="player-error">{error}</div> : null}

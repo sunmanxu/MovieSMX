@@ -7,7 +7,7 @@ interface Props {
   items: DanmakuItem[]
   enabled: boolean
   opacity: number
-  area: 'half' | 'full'
+  area: 'half' | 'full' | 'quarter'
 }
 
 const LANE_H = 27
@@ -141,7 +141,7 @@ export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Elem
   return (
     <div
       ref={layerRef}
-      className={`dm-layer${area === 'full' ? ' full' : ''}`}
+      className={`dm-layer${area === 'full' ? ' full' : ''}${area === 'quarter' ? ' quarter' : ''}`}
       style={{ opacity }}
       aria-hidden
     />

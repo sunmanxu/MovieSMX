@@ -6,14 +6,14 @@ import logo128 from '@/assets/logo-128.png'
 
 const NAV = [
   { to: '/', label: '首页', icon: 'home' as const, end: true },
-  { to: '/categories', label: '分类', icon: 'folder' as const },
+  { to: '/continue', label: '继续观看', icon: 'play' as const },
   { to: '/live', label: '电视直播', icon: 'live' as const },
   { to: '/library', label: '收藏与历史', icon: 'star' as const },
   { to: '/settings', label: '设置', icon: 'settings' as const }
 ]
 
 /** 详情页、搜索结果算「首页」那一路，导航别丢了选中态 */
-const AS_HOME = [/^\/detail\//, /^\/search/, /^\/play\//]
+const AS_HOME = [/^\/detail\//, /^\/search/, /^\/play\//, /^\/categories/]
 
 const REPO = 'https://github.com/sunmanxu/MovieSMX'
 

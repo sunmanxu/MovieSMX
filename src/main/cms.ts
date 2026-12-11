@@ -9,22 +9,36 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 export async function fetchText(url: string, referer?: string, timeout = 12000): Promise<string> {
-  const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), timeout)
+  /** 连接被掐（fetch failed）在实际网络里挺常见，重试一次基本就好了 */
+  const once = async (): Promise<string> => {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), timeout)
+    try {
+      const res = await fetch(url, {
+        signal: ctl.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': UA,
+          Accept: 'application/json,text/html,*/*',
+          ...(referer ? { Referer: referer } : {})
+        }
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return await res.text()
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   try {
-    const res = await fetch(url, {
-      signal: ctl.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent': UA,
-        Accept: 'application/json,text/html,*/*',
-        ...(referer ? { Referer: referer } : {})
-      }
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return await res.text()
-  } finally {
-    clearTimeout(timer)
+    return await once()
+  } catch (err) {
+    const msg = String((err as Error).message ?? '')
+    // 只有网络层失败才值得重试；HTTP 4xx/5xx 重试也是白搭
+    if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network/i.test(msg)) {
+      await new Promise((r) => setTimeout(r, 350))
+      return once()
+    }
+    throw err
   }
 }
 

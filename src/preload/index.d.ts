@@ -2,7 +2,9 @@ import type {
   AppInfo,
   AppSettings,
   DanmakuResult,
+  DoubanComment,
   FavoriteItem,
+  FilmMeta,
   HistoryGroup,
   HistoryItem,
   CatFeed,
@@ -10,6 +12,7 @@ import type {
   HomeSection,
   LiveGroup,
   PlayPayload,
+  RatingHint,
   Subscription,
   UpdateInfo,
   UpdateProgress,
@@ -48,6 +51,12 @@ declare global {
         url: string,
         referer?: string
       ) => Promise<{ ok: boolean; url?: string; direct?: boolean; error?: string; parseName?: string }>
+      meta: {
+        detail: (name: string, year: string) => Promise<FilmMeta | null>
+        comments: (name: string, year: string) => Promise<DoubanComment[]>
+        touch: (name: string, year: string) => Promise<RatingHint | null>
+        onRating: (fn: (hint: RatingHint) => void) => () => void
+      }
       library: {
         history: () => Promise<HistoryGroup[]>
         record: (item: HistoryItem) => Promise<HistoryItem[]>
