@@ -8,7 +8,7 @@ import type { Episode, PlayLine, Vod, VodDetail } from '@shared/types'
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
-export async function fetchText(url: string, referer?: string, timeout = 12000): Promise<string> {
+export async function fetchText(url: string, referer?: string, timeout = 12000, retries = 1): Promise<string> {
   /** 连接被掐（fetch failed）在实际网络里挺常见，重试一次基本就好了 */
   const once = async (): Promise<string> => {
     const ctl = new AbortController()
@@ -34,9 +34,9 @@ export async function fetchText(url: string, referer?: string, timeout = 12000):
   } catch (err) {
     const msg = String((err as Error).message ?? '')
     // 只有网络层失败才值得重试；HTTP 4xx/5xx 重试也是白搭
-    if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network/i.test(msg)) {
+    if (retries > 0 && /fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network|aborted/i.test(msg)) {
       await new Promise((r) => setTimeout(r, 350))
-      return once()
+      return fetchText(url, referer, timeout, retries - 1)
     }
     throw err
   }
@@ -196,7 +196,15 @@ export async function detailSite(
   vodId: string
 ): Promise<VodDetail | null> {
   const url = buildApiUrl(site.api, { ac: 'detail', ids: vodId })
-  const text = await fetchText(url)
+  // 详情是进播放页的唯一闸门：给短一点的超时、不重试，慢站别把页面卡在「加载中」
+  let text: string
+  try {
+    text = await fetchText(url, undefined, 8000, 0)
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? '')
+    if (/abort|timeout|ETIMEDOUT/i.test(msg)) throw new Error('片源 8 秒没响应，换个片源或稍后再试')
+    throw new Error(`片源请求失败：${msg || '网络异常'}`)
+  }
   const json = JSON.parse(text) as ApiPayload
   const raw = (json.list ?? [])[0]
   if (!raw) return null

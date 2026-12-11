@@ -191,6 +191,7 @@ export function Player(): JSX.Element {
   const [dm, setDm] = useState<DanmakuResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [retryTick, setRetryTick] = useState(0)
   const [hint, setHint] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [tab, setTab] = useState<'ep' | 'src'>('ep')
@@ -269,8 +270,12 @@ export function Player(): JSX.Element {
     setPayload(null)
     setOthers([])
     setDm(null)
-    window.api
-      .play(siteId, vodId)
+    setError('')
+    // 主进程那边有 8 秒超时，这里再兜一层：万一 IPC 卡住，页面也别一直转圈
+    const guard = new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('片源久久没响应，换个片源试试')), 12000)
+    })
+    Promise.race([window.api.play(siteId, vodId), guard])
       .then((p) => {
         if (!alive) return
         setPayload(p)
@@ -281,13 +286,16 @@ export function Player(): JSX.Element {
           })
         }
       })
+      .catch((e: Error) => {
+        if (alive) setError(e.message || '片源没响应')
+      })
       .finally(() => {
         if (alive) setLoading(false)
       })
     return () => {
       alive = false
     }
-  }, [siteId, vodId])
+  }, [siteId, vodId, retryTick])
 
   /* 换片源过来时集数可能对不上（对面只有 12 集），越界就落到最后一集 */
   useEffect(() => {
@@ -638,7 +646,7 @@ export function Player(): JSX.Element {
           <Icon name="left" size={20} />
         </button>
         <div className="player-title">
-          <span className="pt-name">{detail?.name ?? '加载中'}</span>
+          <span className="pt-name">{detail?.name ?? (error ? '加载失败' : '加载中')}</span>
           <span className="pt-sub">{episode?.name ?? ''}</span>
         </div>
       </div>
@@ -742,7 +750,16 @@ export function Player(): JSX.Element {
       ) : null}
 
       {hint ? <div className="player-hint">{hint}</div> : null}
-      {error ? <div className="player-error">{error}</div> : null}
+      {error ? (
+        <div className="player-error">
+          <span className="pe-row">
+            <span>{error}</span>
+            <button type="button" className="pe-retry" onClick={() => setRetryTick((n) => n + 1)}>
+              重试
+            </button>
+          </span>
+        </div>
+      ) : null}
 
       <aside className={`drawer${drawer ? ' open' : ''}`}>
         <div className="drawer-tabs">

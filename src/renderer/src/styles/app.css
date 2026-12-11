@@ -1735,6 +1735,29 @@ a.section-more:hover {
   border: 1px solid rgba(239, 68, 68, 0.5);
   color: #ffe4e4;
   text-align: center;
+  margin-top: -18px;
+}
+
+.player-error .pe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+}
+
+.player-error .pe-retry {
+  flex: none;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.player-error .pe-retry:hover {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .drawer {

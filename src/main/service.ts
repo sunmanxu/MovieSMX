@@ -534,7 +534,13 @@ export async function detail(siteId: string, vodId: string): Promise<VodDetail |
 export async function playPayload(siteId: string, vodId: string): Promise<PlayPayload> {
   const site = activeSites().find((s) => s.id === siteId)
   if (!site) return { detail: null, others: [], error: '站点不存在或已被禁用' }
-  const vod = await detail(siteId, vodId)
+  // 这里不往外抛：抛出去会被 Electron 包一层 "Error invoking remote method"，页面上很难看
+  let vod: VodDetail | null = null
+  try {
+    vod = await detail(siteId, vodId)
+  } catch (e) {
+    return { detail: null, others: [], error: String((e as Error)?.message || '片源没响应') }
+  }
   if (!vod) return { detail: null, others: [], error: '站点没返回这部影片' }
   return { detail: vod, others: [], siteApi: site.api }
 }
