@@ -5,7 +5,8 @@ import { IPC } from '@shared/types'
 import { registerIpc, isMini } from './ipc'
 import { installImageCache, registerImageScheme } from './covers'
 import { ensureDanmakuService } from './danmakuService'
-import { migrateOnce, repairLocalSubs, seedPreset } from './service'
+import { migrateOnce, repairLocalSubs, seedPreset, warmFeeds } from './service'
+import * as meta from './meta'
 import { JsonFile } from './store'
 
 let win: BrowserWindow | null = null
@@ -181,6 +182,18 @@ function createWindow(): void {
       fullScreen: win.isFullScreen(),
       pinned: win.isAlwaysOnTop()
     })
+    // 启动就把五个榜单的第一页铺进缓存，切哪个分类都是秒出；顺带把这一页的评分排队查好
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) return
+      void warmFeeds((items) => {
+        meta.metaWarm(
+          items.map((v) => ({ name: v.name, year: v.year ?? '' })),
+          (hint) => {
+            if (win && !win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
+          }
+        )
+      })
+    }, 1500)
   })
 
   let boundsTimer: NodeJS.Timeout | null = null

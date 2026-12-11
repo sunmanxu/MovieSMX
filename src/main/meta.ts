@@ -366,6 +366,15 @@ async function tomatoLookup(queries: string[], year: string): Promise<TomatoMeta
   return null
 }
 
+/** 只查新鲜度：中文片名基本搜不到，靠英文名碰运气 */
+async function tomatoScore(name: string, year: string): Promise<RatingHint | null> {
+  const q = name.trim()
+  if (q.length < 2) return null
+  const t = await tomatoLookup([q], year)
+  if (!t || !t.critics) return null
+  return { key: metaKey(name, year), tomato: t.critics }
+}
+
 /* ------------------------------------------------------------------ 查询 */
 
 const inflight = new Map<string, Promise<FilmMeta>>()
@@ -514,12 +523,27 @@ function putScore(hint: RatingHint): void {
 
 /** 只查分数，不抓详情页：一张卡一次请求 */
 async function fetchScore(name: string, year: string): Promise<RatingHint | null> {
-  const cands = await doubanSearch(name)
-  // 精确同名优先，其次前缀命中；都没有就算了
-  const hit = cands.find((c) => c.score >= 120 && c.rating > 0) ?? cands.find((c) => c.score >= 85 && c.rating > 0)
-  if (!hit) return null
-  return { key: metaKey(name, year), douban: hit.rating }
+  // 豆瓣整域被风控（error code 004）时别再一部一片去撞墙，直接走番茄兜底
+  if (Date.now() >= doubanBlockedUntil) {
+    try {
+      const cands = await doubanSearch(name)
+      // 精确同名优先，其次前缀命中；都没有就算了
+      const hit =
+        cands.find((c) => c.score >= 120 && c.rating > 0) ?? cands.find((c) => c.score >= 85 && c.rating > 0)
+      if (hit) return { key: metaKey(name, year), douban: hit.rating }
+      return null
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      // 004 / 403 是整站风控，十分钟内不再试，省下每部片十几秒的超时
+      if (/HTTP 403|004/.test(msg)) doubanBlockedUntil = Date.now() + 10 * 60_000
+    }
+  }
+  // 豆瓣不通时用烂番茄兜底：中文片命中率一般，有就算赚
+  return tomatoScore(name, year)
 }
+
+/** 豆瓣风控冷却到什么时候 */
+let doubanBlockedUntil = 0
 
 /** 海报墙用：只读缓存，命中就回一个 */
 export function metaHint(name: string, year: string): RatingHint | null {

@@ -174,14 +174,22 @@ export function activeSites(): Site[] {
 /* ------------------------------------------------------------------ 缓存 */
 
 const cache = new Map<string, { at: number; data: unknown }>()
+const inflight = new Map<string, Promise<unknown>>()
 
 function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.data as T)
-  return load().then((data) => {
-    cache.set(key, { at: Date.now(), data })
-    return data
-  })
+  // 预热和用户请求撞在一起时共用同一次网络，别打两遍
+  const running = inflight.get(key)
+  if (running) return running as Promise<T>
+  const p = load()
+    .then((data) => {
+      cache.set(key, { at: Date.now(), data })
+      return data
+    })
+    .finally(() => inflight.delete(key))
+  inflight.set(key, p)
+  return p
 }
 
 /* ------------------------------------------------------------------ 首页 */
@@ -410,7 +418,7 @@ export async function categoryFeed(
   const results = got.map((v) => ({ status: 'fulfilled' as const, value: v }))
 
   const seenItem = new Set<string>()
-  const seenName = new Set<string>()
+  const byName = new Map<string, Vod>()
   const items: Vod[] = []
   // 有站点还没回来时也算「还有更多」，避免提前到底
   let full = filled < picks.length
@@ -423,13 +431,41 @@ export async function categoryFeed(
       if (seenItem.has(ik)) continue
       let nk = nameKey(vod.name)
       if (vod.year) nk += `#${vod.year}`
-      if (!nk || seenName.has(nk)) continue
+      if (!nk) continue
+      const kept = byName.get(nk)
+      if (kept) {
+        // 同一部片在别的站带着分数/年份/简介过来，就补到留下的那条上，别浪费
+        if (!kept.score && vod.score) kept.score = vod.score
+        if (!kept.year && vod.year) kept.year = vod.year
+        if (!kept.remarks && vod.remarks) kept.remarks = vod.remarks
+        seenItem.add(ik)
+        continue
+      }
       seenItem.add(ik)
-      seenName.add(nk)
+      byName.set(nk, vod)
       items.push(vod)
     }
   }
   return { items, hasMore: full && page < 60 }
+}
+
+/** 五个榜单：预热就按这个顺序来 */
+const WARM_CATS: CatKey[] = ['movie', 'tv', 'show', 'anime', 'doc']
+
+/**
+ * 提前把五个榜单的第一页全拉进缓存。
+ * 启动后后台跑一遍，用户切到哪个分类都是秒出，顺便把这一页的评分排进预热队列。
+ */
+export async function warmFeeds(onItems?: (list: Vod[]) => void): Promise<void> {
+  if (!activeSites().length) return
+  for (const cat of WARM_CATS) {
+    try {
+      const res = await categoryFeed(cat, 0)
+      if (res.items.length && onItems) onItems(res.items)
+    } catch {
+      /* 某个分类抽风不影响其它四个 */
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ 搜索 */

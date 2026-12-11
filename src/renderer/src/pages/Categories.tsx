@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CatKey, Vod } from '@shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CatKey, RatingHint, Vod } from '@shared/types'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/Icon'
-import { primeRatings } from '@/store'
+import { primeRatings, useStore } from '@/store'
+import { metaKeyOf } from '@/lib/rating'
 
 const CHIPS: { key: CatKey; label: string }[] = [
   { key: 'movie', label: '电影' },
@@ -12,17 +13,52 @@ const CHIPS: { key: CatKey; label: string }[] = [
   { key: 'doc', label: '纪录片' }
 ]
 
+type SortKey = 'default' | 'rating' | 'yearNew' | 'yearOld'
+
+const SORTS: { key: SortKey; label: string; tip: string }[] = [
+  { key: 'default', label: '默认', tip: '按片源原本的顺序' },
+  { key: 'rating', label: '评分', tip: '豆瓣分优先，没有豆瓣就看烂番茄，评分高的在前' },
+  { key: 'yearNew', label: '新→旧', tip: '年份新的在前' },
+  { key: 'yearOld', label: '旧→新', tip: '年份老的在前' }
+]
+
 const LAST_KEY = 'moviesmx.cat'
+const SORT_KEY = 'moviesmx.catsort'
+
+/** 年份取片名后面的四位，取不到当 0 处理 */
+function yearOf(v: Vod): number {
+  const hit = /(\d{4})/.exec(String(v.year ?? ''))
+  return hit ? Number(hit[1]) : 0
+}
+
+/**
+ * 排序用的分数：豆瓣 > 烂番茄（按 10 分制折算）> 片源自带的 vod_score。
+ * 都没有就是 -1，排序时沉到后面。
+ */
+function scoreOf(v: Vod, ratings: Record<string, RatingHint>): number {
+  const h = ratings[metaKeyOf(v.name, v.year ?? '')]
+  if (h) {
+    if (typeof h.douban === 'number') return h.douban
+    if (typeof h.tomato === 'number') return h.tomato / 10
+  }
+  const own = Number(v.score ?? '')
+  return Number.isFinite(own) && own > 0 ? own : -1
+}
 
 export function Categories(): JSX.Element {
   const [cat, setCat] = useState<CatKey>(() => {
     const saved = localStorage.getItem(LAST_KEY)
     return (CHIPS.find((c) => c.key === saved)?.key ?? 'movie') as CatKey
   })
+  const [sort, setSort] = useState<SortKey>(() => {
+    const saved = localStorage.getItem(SORT_KEY)
+    return (SORTS.find((s) => s.key === saved)?.key ?? 'default') as SortKey
+  })
   const [items, setItems] = useState<Vod[]>([])
   const [loading, setLoading] = useState(false)
   const [hasMore, setHasMore] = useState(true)
   const [err, setErr] = useState('')
+  const ratings = useStore((s) => s.ratings)
 
   const pageRef = useRef(0)
   const seqRef = useRef(0)
@@ -79,6 +115,27 @@ export function Categories(): JSX.Element {
     void primeRatings(items.map((v) => ({ name: v.name, year: v.year ?? '' })))
   }, [items])
 
+  /* 排序在本地做：评分陆续回来会自己往前挪，不用重新抓片单 */
+  const shown = useMemo(() => {
+    if (sort === 'default') return items
+    const arr = [...items]
+    if (sort === 'rating') {
+      arr.sort((a, b) => scoreOf(b, ratings) - scoreOf(a, ratings))
+    } else if (sort === 'yearNew') {
+      arr.sort((a, b) => yearOf(b) - yearOf(a))
+    } else {
+      // 年份不知道的沉到最后，别把它顶在第一排
+      arr.sort((a, b) => (yearOf(a) || 9999) - (yearOf(b) || 9999))
+    }
+    return arr
+  }, [items, sort, ratings])
+
+  /* 评分这一档里有多少已经查到分了，让「评分」排序的进度看得见 */
+  const ratedCount = useMemo(() => {
+    if (sort !== 'rating') return 0
+    return items.reduce((n, v) => n + (scoreOf(v, ratings) > 0 ? 1 : 0), 0)
+  }, [items, sort, ratings])
+
   // 触底再拉一页
   useEffect(() => {
     const el = sentinel.current
@@ -115,12 +172,35 @@ export function Categories(): JSX.Element {
             </button>
           ))}
         </div>
-        {items.length ? <span className="cat-count">{items.length} 部</span> : null}
+        <div className="cat-tools">
+          <span className="cat-sort-label">排序</span>
+          <div className="seg seg-sm" role="group" aria-label="排序方式">
+            {SORTS.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                title={s.tip}
+                className={sort === s.key ? 'on' : ''}
+                onClick={() => {
+                  setSort(s.key)
+                  localStorage.setItem(SORT_KEY, s.key)
+                }}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          {items.length ? (
+            <span className="cat-count">
+              {sort === 'rating' ? `${items.length} 部 · 已评分 ${ratedCount}` : `${items.length} 部`}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       {items.length ? (
         <div className="home-grid cat-grid">
-          {items.map((vod) => (
+          {shown.map((vod) => (
             <VodCard key={`${vod.siteId}-${vod.vodId}`} vod={vod} />
           ))}
         </div>
