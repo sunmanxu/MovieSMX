@@ -509,7 +509,11 @@ export function migrateOnce(): void {
   const lib = libStore.get()
   if (lib.migratedAt) return
   const candidates = [
+    join(dataDir(), '..', 'MovieSMX', 'data'),
+    join(dataDir(), '..', 'SMX 影厅 v2', 'data'),
     join(dataDir(), '..', 'SMX 影厅', 'data'),
+    'E:\\Program Files\\MovieSMX\\data',
+    'E:\\Program Files\\SMX 影厅 v2\\data',
     'E:\\Program Files\\SMX 影厅\\data',
     'E:\\Program Files\\tvbox\\data'
   ]

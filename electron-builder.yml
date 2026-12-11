@@ -1,5 +1,5 @@
-appId: com.smx.hall
-productName: SMX 影厅
+appId: com.smx.moviesmx
+productName: MovieSMX
 copyright: Copyright © 2026 SunmanXU
 
 directories:
@@ -19,7 +19,7 @@ asar: true
 
 win:
   icon: build/icon.ico
-  executableName: SMX 影厅
+  executableName: MovieSMX
   artifactName: ${productName}-${version}-x64.${ext}
   target:
     - target: nsis
@@ -34,7 +34,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: SMX 影厅
+  shortcutName: MovieSMX
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   deleteAppDataOnUninstall: false

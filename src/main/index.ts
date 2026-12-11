@@ -10,7 +10,7 @@ let win: BrowserWindow | null = null
 
 /**
  * 缓存和单实例锁都放进自己的 data\profile，
- * 这样和旧版「SMX 影厅」装在一起也不会互相抢窗口、抢缓存。
+ * 这样和旧版 SMX 影厅装在一起也不会互相抢窗口、抢缓存。
  */
 function bindProfile(): void {
   try {
@@ -70,7 +70,7 @@ function createWindow(): void {
     show: false,
     frame: false,
     backgroundColor: '#0b0d10',
-    title: 'SMX 影厅',
+    title: 'MovieSMX',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -139,7 +139,7 @@ if (!gotLock) {
   })
 
   app.whenReady().then(() => {
-    app.setAppUserModelId('com.smx.hall')
+    app.setAppUserModelId('com.smx.moviesmx')
     migrateOnce()
     repairLocalSubs()
     seedPreset()

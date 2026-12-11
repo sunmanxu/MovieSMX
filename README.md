@@ -1,4 +1,4 @@
-# SMX 影厅 v2
+# MovieSMX v2
 
 从零写的桌面影视播放器。只做四件事：**搜片、播片、续播、看直播**，外加收藏历史和弹幕。
 
@@ -27,12 +27,12 @@ npm run build:win    # 打包 exe / zip
 
 ## 数据放哪
 
-- 打包后：优先 exe 同级的 `data/`，不可写就退回 `%APPDATA%/SMX 影厅`
+- 打包后：优先 exe 同级的 `data/`，不可写就退回 `%APPDATA%/MovieSMX`
 - 开发时：项目下的 `data/`
 - 文件：`subs.json`（订阅与站点）、`library.json`（历史与收藏）、`settings.json`、`window.json`（窗口位置大小）
 - 缓存和单实例锁在 `data/profile/`，跟旧版装在同一台机器上也不会互相抢
 
-第一次启动会尝试从旧版 `E:\Program Files\SMX 影厅\data` 接管订阅、历史和收藏；没有就落一份内置的公开采集站清单。
+第一次启动会尝试从旧版 `E:\Program Files\MovieSMX\data` 接管订阅、历史和收藏；没有就落一份内置的公开采集站清单。
 
 ## 界面约定
 

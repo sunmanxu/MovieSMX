@@ -21,9 +21,9 @@ export function Sidebar(): JSX.Element {
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <span className="logo">S</span>
+        <span className="logo">M</span>
         <div className="brand-text">
-          <div className="brand-name">SMX 影厅</div>
+          <div className="brand-name">MovieSMX</div>
           <div className="brand-sub">{siteCount} 个站点在线</div>
         </div>
       </div>
