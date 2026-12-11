@@ -1,4 +1,8 @@
-# MovieSMX v2
+# MovieSMX
+
+## 下载
+
+Windows 10/11 x64：[最新版本 Releases](https://github.com/sunmanxu/MovieSMX/releases/latest) —— `MovieSMX-*-x64.exe` 安装版（默认装到 `E:\Program Files\MovieSMX`），`.zip` 是便携版。
 
 从零写的桌面影视播放器。只做四件事：**搜片、播片、续播、看直播**，外加收藏历史和弹幕。
 
@@ -43,3 +47,4 @@ npm run build:win    # 打包 exe / zip
 ## 说明
 
 程序本身不含任何影视内容，片源来自你自己填的订阅；弹幕来自你本机跑的弹幕聚合服务。
+
