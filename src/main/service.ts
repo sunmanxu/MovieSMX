@@ -4,6 +4,7 @@ import { app } from 'electron'
 import type {
   AppInfo,
   AppSettings,
+  CatKey,
   FavoriteItem,
   HistoryGroup,
   HistoryItem,
@@ -16,7 +17,7 @@ import type {
   VodBundle,
   VodDetail
 } from '@shared/types'
-import { detailSite, listSite, searchSite, fetchText } from './cms'
+import { detailSite, listClasses, listSite, searchSite, fetchText } from './cms'
 import { loadLive } from './live'
 import { PRESET_LIVE, PRESET_SITES } from './preset'
 import { JsonFile, dataDir } from './store'
@@ -288,6 +289,144 @@ export function homeCached(): HomeSection[] {
   } catch {
     return []
   }
+}
+
+/* ------------------------------------------------------------------ 分类 */
+
+export const CATS: { key: CatKey; title: string }[] = [
+  { key: 'movie', title: '电影' },
+  { key: 'tv', title: '剧集' },
+  { key: 'show', title: '综艺' },
+  { key: 'anime', title: '动漫' },
+  { key: 'doc', title: '纪录片' }
+]
+
+/**
+ * 站点分类名 → 我们这五个大类。顺序有意义：
+ * 纪录片、动漫、综艺先认，剩下的按「剧」和「片」兜底（连续剧 / 动作片）。
+ */
+const CAT_RULES: { key: CatKey; test: RegExp }[] = [
+  { key: 'doc', test: /(纪录|记录|紀録|紀錄)/ },
+  { key: 'anime', test: /(动漫|动画|番剧|国漫|漫畫|漫画)/ },
+  { key: 'show', test: /(综艺|真人秀|脱口秀|訪談|访谈)/ },
+  { key: 'tv', test: /(剧|劇)/ },
+  { key: 'movie', test: /(电影|片)/ }
+]
+
+function catOf(name: string): CatKey | null {
+  for (const rule of CAT_RULES) if (rule.test.test(name)) return rule.key
+  return null
+}
+
+interface SiteClass {
+  id: string
+  pid: string
+  name: string
+}
+
+const classCache = new Map<string, { at: number; types: SiteClass[] }>()
+
+/** 站点分类表，半小时内不重复问（分类几乎不变） */
+async function siteClasses(site: Site): Promise<SiteClass[]> {
+  const hit = classCache.get(site.id)
+  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.types
+  try {
+    const types = await listClasses(site)
+    classCache.set(site.id, { at: Date.now(), types })
+    return types
+  } catch {
+    classCache.set(site.id, { at: Date.now(), types: [] })
+    return []
+  }
+}
+
+/** 某站点里属于这个大类、且有片的分类 id（优先叶子分类，父分类通常取不到片） */
+async function bucketTypes(site: Site, bucket: CatKey): Promise<string[]> {
+  const types = await siteClasses(site)
+  const picked = new Set<string>()
+  for (const t of types) {
+    if (catOf(t.name) !== bucket) continue
+    const hasChild = types.some((c) => c.pid === t.id)
+    if (!hasChild) picked.add(t.id)
+  }
+  if (!picked.size) {
+    for (const t of types) if (catOf(t.name) === bucket) picked.add(t.id)
+  }
+  return [...picked]
+}
+
+const STREAMS_PER_PAGE = 8
+/** 分类流首屏最多等这么久，慢站靠后补 */
+const SOFT_WAIT = 4200
+
+/**
+ * 分类流：把所有站点的（分类）组合排成一条长队，每页取 8 个组合并发拉。
+ * 队列走完一轮后所有组合一起往后翻一页，所以能一直往下滚。
+ */
+export async function categoryFeed(
+  bucket: CatKey,
+  page = 0
+): Promise<{ items: Vod[]; hasMore: boolean }> {
+  const sites = activeSites().slice(0, 6)
+  if (!sites.length) return { items: [], hasMore: false }
+
+  const lists = await Promise.all(sites.map((s) => bucketTypes(s, bucket).catch(() => [] as string[])))
+  const all: { site: Site; typeId: string }[] = []
+  sites.forEach((site, i) => {
+    for (const typeId of lists[i]) all.push({ site, typeId })
+  })
+  if (!all.length) return { items: [], hasMore: false }
+
+  const k = Math.min(STREAMS_PER_PAGE, all.length)
+  const start = (page * k) % all.length
+  const round = Math.floor((page * k) / all.length)
+  const picks: { site: Site; typeId: string; pg: number }[] = []
+  for (let i = 0; i < k; i++) {
+    picks.push({ ...all[(start + i) % all.length], pg: 1 + round })
+  }
+
+  // 到点先出片：慢站不拖首屏，它的结果继续跑完并进缓存，下一页直接命中
+  const got: Vod[][] = picks.map(() => [])
+  let filled = 0
+  const settled = picks.map((p, i) =>
+    cached(`cat:${p.site.id}:${p.typeId}:${p.pg}`, 5 * 60_000, () =>
+      listSite(p.site, p.pg, p.typeId, 7000)
+    )
+      .then((v) => {
+        got[i] = v
+        filled++
+      })
+      .catch(() => {
+        filled++
+      })
+  )
+  const allDone = Promise.all(settled)
+  await Promise.race([allDone, new Promise((r) => setTimeout(r, SOFT_WAIT))])
+  void allDone
+  if (!filled && SOFT_WAIT > 0) await allDone
+  const results = got.map((v) => ({ status: 'fulfilled' as const, value: v }))
+
+  const seenItem = new Set<string>()
+  const seenName = new Set<string>()
+  const items: Vod[] = []
+  // 有站点还没回来时也算「还有更多」，避免提前到底
+  let full = filled < picks.length
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue
+    if (r.value.length >= 15) full = true
+    for (const vod of r.value) {
+      if (!vod.pic) continue
+      const ik = `${vod.siteId}-${vod.vodId}`
+      if (seenItem.has(ik)) continue
+      let nk = nameKey(vod.name)
+      if (vod.year) nk += `#${vod.year}`
+      if (!nk || seenName.has(nk)) continue
+      seenItem.add(ik)
+      seenName.add(nk)
+      items.push(vod)
+    }
+  }
+  return { items, hasMore: full && page < 60 }
 }
 
 /* ------------------------------------------------------------------ 搜索 */

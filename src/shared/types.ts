@@ -111,6 +111,13 @@ export interface LiveGroup {
   channels: LiveChannel[]
 }
 
+export type CatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc'
+
+export interface CatFeed {
+  items: Vod[]
+  hasMore: boolean
+}
+
 export interface HomeSection {
   key: string
   title: string
@@ -217,6 +224,7 @@ export const IPC = {
   subsSyncAll: 'subs:sync-all',
   home: 'home:load',
   homeCached: 'home:cached',
+  categoryFeed: 'cat:feed',
   search: 'search:query',
   searchChunk: 'search:chunk',
   detail: 'detail:get',

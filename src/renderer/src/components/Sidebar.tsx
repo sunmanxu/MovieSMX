@@ -6,6 +6,7 @@ import logo128 from '@/assets/logo-128.png'
 
 const NAV = [
   { to: '/', label: '首页', icon: 'home' as const, end: true },
+  { to: '/categories', label: '分类', icon: 'folder' as const },
   { to: '/live', label: '电视直播', icon: 'live' as const },
   { to: '/library', label: '收藏与历史', icon: 'star' as const },
   { to: '/settings', label: '设置', icon: 'settings' as const }

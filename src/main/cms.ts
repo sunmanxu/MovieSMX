@@ -111,10 +111,33 @@ function toVod(raw: RawVod, siteId: string, siteName: string): Vod {
   }
 }
 
+interface RawClass {
+  type_id?: number | string
+  type_pid?: number | string
+  type_name?: string
+}
+
 interface ApiPayload {
   list?: RawVod[]
+  class?: RawClass[]
   total?: number
   msg?: string
+}
+
+/** 站点自己的分类表（苹果CMS 的 class 数组），用来把片源分类归到我们那几个大类 */
+export async function listClasses(
+  site: { id: string; name: string; api: string }
+): Promise<{ id: string; pid: string; name: string }[]> {
+  const url = buildApiUrl(site.api, { ac: 'list' })
+  const text = await fetchText(url, undefined, 5000)
+  const json = JSON.parse(text) as ApiPayload
+  return (json.class ?? [])
+    .map((c) => ({
+      id: String(c.type_id ?? ''),
+      pid: String(c.type_pid ?? '0'),
+      name: (c.type_name ?? '').trim()
+    }))
+    .filter((c) => c.id && c.name)
 }
 
 /** 搜索一个站点：detail 与 videolist 两个参数并行发，谁先拿到结果用谁（慢站不拖时间） */
@@ -142,10 +165,11 @@ export async function searchSite(
 export async function listSite(
   site: { id: string; name: string; api: string },
   page = 1,
-  typeId?: number | string
+  typeId?: number | string,
+  timeout = 12000
 ): Promise<Vod[]> {
   const url = buildApiUrl(site.api, { ac: 'detail', pg: page, t: typeId })
-  const text = await fetchText(url)
+  const text = await fetchText(url, undefined, timeout)
   const json = JSON.parse(text) as ApiPayload
   return (json.list ?? [])
     .map((r) => toVod(r, site.id, site.name))

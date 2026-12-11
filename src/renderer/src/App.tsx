@@ -5,6 +5,7 @@ import { TopBar } from '@/components/TopBar'
 import { WinBar } from '@/components/WinBar'
 import { CloseConfirm } from '@/components/CloseConfirm'
 import { Detail } from '@/pages/Detail'
+import { Categories } from '@/pages/Categories'
 import { Home } from '@/pages/Home'
 import { Library } from '@/pages/Library'
 import { Live } from '@/pages/Live'
@@ -26,6 +27,7 @@ function Layout(): JSX.Element {
         <div className="app-content">
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/categories" element={<Categories />} />
             <Route path="/search" element={<Search />} />
             <Route path="/detail/:siteId/:vodId" element={<Detail />} />
             <Route path="/play/:siteId/:vodId/:line/:ep" element={<Player />} />

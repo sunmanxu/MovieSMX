@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import { IPC } from '@shared/types'
-import type { AppSettings, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
+import type { AppSettings, CatKey, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
 import { fetchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
@@ -48,6 +48,7 @@ export function registerIpc(win: BrowserWindow): void {
   // ---- 内容
   ipcMain.handle(IPC.home, () => svc.home())
   ipcMain.handle(IPC.homeCached, () => svc.homeCached())
+  ipcMain.handle(IPC.categoryFeed, (_e, bucket: CatKey, page: number) => svc.categoryFeed(bucket, page))
   ipcMain.handle(IPC.search, (_e, wd: string, streamId?: string) =>
     svc.search(wd, (bundles) => {
       if (streamId && !win.isDestroyed()) win.webContents.send(IPC.searchChunk, streamId, bundles)

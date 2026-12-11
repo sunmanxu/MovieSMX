@@ -5,6 +5,8 @@ import type {
   FavoriteItem,
   HistoryGroup,
   HistoryItem,
+  CatFeed,
+  CatKey,
   HomeSection,
   LiveGroup,
   PlayPayload,
@@ -35,6 +37,7 @@ declare global {
       }
       home: () => Promise<HomeSection[]>
       homeCached: () => Promise<HomeSection[]>
+      categoryFeed: (bucket: CatKey, page: number) => Promise<CatFeed>
       search: (wd: string, streamId?: string) => Promise<VodBundle[]>
       onSearchChunk: (fn: (streamId: string, bundles: VodBundle[]) => void) => () => void
       detail: (siteId: string, vodId: string) => Promise<VodDetail | null>

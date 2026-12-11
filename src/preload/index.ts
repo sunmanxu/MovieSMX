@@ -18,6 +18,7 @@ const api = {
   },
   home: () => ipcRenderer.invoke(IPC.home),
   homeCached: () => ipcRenderer.invoke(IPC.homeCached),
+  categoryFeed: (bucket: string, page: number) => ipcRenderer.invoke(IPC.categoryFeed, bucket, page),
   search: (wd: string, streamId?: string) => ipcRenderer.invoke(IPC.search, wd, streamId),
   onSearchChunk: (fn: (streamId: string, bundles: unknown[]) => void) => {
     const handler = (_e: unknown, streamId: string, bundles: unknown[]): void => fn(streamId, bundles)
