@@ -48,6 +48,4 @@ nsis:
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   deleteAppDataOnUninstall: false
-  # 收尾页自己画（build/installer.nsh），问「要不要打开」「要不要钉任务栏」
-  runAfterFinish: false
-  include: build/installer.nsh
+  runAfterFinish: true

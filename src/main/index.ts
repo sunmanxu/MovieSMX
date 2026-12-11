@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, Tray, nativeImage, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/types'
 import { registerIpc } from './ipc'
@@ -64,54 +64,6 @@ function showWindow(): void {
   win.focus()
 }
 
-function taskbarShortcut(): string {
-  return join(
-    app.getPath('appData'),
-    'Microsoft',
-    'Internet Explorer',
-    'Quick Launch',
-    'User Pinned',
-    'TaskBar',
-    'MovieSMX.lnk'
-  )
-}
-
-function isPinnedToTaskbar(): boolean {
-  try {
-    return existsSync(taskbarShortcut())
-  } catch {
-    return false
-  }
-}
-
-/** 钉/取消钉到任务栏：往系统的「任务栏固定项」目录里放一个快捷方式就行 */
-function toggleTaskbarPin(): boolean {
-  const lnk = taskbarShortcut()
-  try {
-    if (existsSync(lnk)) {
-      rmSync(lnk, { force: true })
-      return false
-    }
-    const tmp = join(app.getPath('temp'), 'MovieSMX-pin.lnk')
-    rmSync(tmp, { force: true })
-    const ok = shell.writeShortcutLink(tmp, 'create', {
-      target: process.execPath,
-      cwd: dirname(process.execPath),
-      icon: process.execPath,
-      iconIndex: 0,
-      description: 'MovieSMX',
-      appUserModelId: 'com.smx.moviesmx'
-    })
-    if (!ok) return false
-    mkdirSync(dirname(lnk), { recursive: true })
-    copyFileSync(tmp, lnk)
-    rmSync(tmp, { force: true })
-    return true
-  } catch {
-    return false
-  }
-}
-
 function createTray(): void {
   if (tray) return
   const iconPath = app.isPackaged
@@ -120,31 +72,13 @@ function createTray(): void {
   const img = nativeImage.createFromPath(iconPath)
   tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
   tray.setToolTip('MovieSMX')
-  const refreshMenu = (): void => {
-    if (!tray) return
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: '显示 MovieSMX', click: () => showWindow() },
-        { type: 'separator' },
-        {
-          label: isPinnedToTaskbar() ? '取消固定到任务栏' : '固定到任务栏',
-          click: () => {
-            toggleTaskbarPin()
-            refreshMenu()
-          }
-        },
-        {
-          label: '打开程序所在目录',
-          click: () => {
-            void shell.openPath(dirname(process.execPath))
-          }
-        },
-        { type: 'separator' },
-        { label: '退出', click: () => app.quit() }
-      ])
-    )
-  }
-  refreshMenu()
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示 MovieSMX', click: () => showWindow() },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() }
+    ])
+  )
   tray.on('click', () => showWindow())
   tray.on('double-click', () => showWindow())
   console.log('[tray] ready', iconPath)
