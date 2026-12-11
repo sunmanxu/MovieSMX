@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/types'
 import { registerIpc } from './ipc'
+import { ensureDanmakuService } from './danmakuService'
 import { migrateOnce, repairLocalSubs, seedPreset } from './service'
 import { JsonFile } from './store'
 
@@ -145,6 +146,8 @@ if (!gotLock) {
     seedPreset()
     createWindow()
     registerIpc(win!)
+    // 弹幕服务不在线就顺手拉起来，界面不用等它
+    void ensureDanmakuService()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
