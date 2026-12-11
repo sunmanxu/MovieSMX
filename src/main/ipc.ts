@@ -7,12 +7,32 @@ import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
 import * as meta from './meta'
 import * as svc from './service'
 
-function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean } {
-  return { maximized: win.isMaximized(), fullScreen: win.isFullScreen() }
+function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean; pinned: boolean } {
+  return { maximized: win.isMaximized(), fullScreen: win.isFullScreen(), pinned }
 }
 
 /** 小窗模式的原始状态，非空表示现在就在小窗里 */
 let miniBackup: { bounds: Electron.Rectangle; maximized: boolean } | null = null
+
+/** 用户点的图钉：单独记，跟小窗的临时置顶分开 */
+let pinned = false
+
+/**
+ * 图钉：把整个窗口置顶在所有窗口之上（主界面也能用）。
+ * 小窗模式下窗口天然置顶，取消图钉不会把小窗的置顶拆掉。
+ */
+export function togglePin(win: BrowserWindow): boolean {
+  if (win.isDestroyed()) return false
+  pinned = !pinned
+  if (pinned) {
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.moveTop()
+  } else if (!miniBackup) {
+    win.setAlwaysOnTop(false)
+  }
+  win.webContents.send(IPC.winStateChanged, stateOf(win))
+  return pinned
+}
 
 const BIG_MIN: [number, number] = [960, 620]
 
@@ -26,7 +46,13 @@ export function toggleMini(win: BrowserWindow): boolean {
   if (miniBackup) {
     const { bounds, maximized } = miniBackup
     miniBackup = null
-    win.setAlwaysOnTop(false)
+    // 退出小窗别顺手把用户点的图钉也拆了
+    if (pinned) {
+      win.setAlwaysOnTop(true, 'screen-saver')
+      win.moveTop()
+    } else {
+      win.setAlwaysOnTop(false)
+    }
     if (maximized) {
       win.setMinimumSize(BIG_MIN[0], BIG_MIN[1])
       win.maximize()
@@ -86,6 +112,7 @@ export function registerIpc(win: BrowserWindow): void {
   })
   ipcMain.handle(IPC.winClose, () => win.close())
   ipcMain.handle(IPC.winState, () => stateOf(win))
+  ipcMain.handle(IPC.winPin, () => togglePin(win))
   ipcMain.handle(IPC.winMini, () => toggleMini(win))
 
   // ---- 基础

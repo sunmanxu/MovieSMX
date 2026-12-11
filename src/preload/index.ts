@@ -73,6 +73,7 @@ const api = {
     close: () => ipcRenderer.invoke(IPC.winClose),
     state: () => ipcRenderer.invoke(IPC.winState),
     mini: () => ipcRenderer.invoke(IPC.winMini),
+    pin: () => ipcRenderer.invoke(IPC.winPin),
     onMini: (fn: (mini: boolean) => void) => {
       const handler = (_e: unknown, mini: boolean): void => fn(mini)
       ipcRenderer.on(IPC.winMiniChanged, handler)
@@ -85,8 +86,11 @@ const api = {
       ipcRenderer.on(IPC.winCloseRequest, handler)
       return () => ipcRenderer.off(IPC.winCloseRequest, handler)
     },
-    onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => {
-      const handler = (_e: unknown, s: { maximized: boolean; fullScreen: boolean }): void => fn(s)
+    onState: (fn: (s: { maximized: boolean; fullScreen: boolean; pinned: boolean }) => void) => {
+      const handler = (
+        _e: unknown,
+        s: { maximized: boolean; fullScreen: boolean; pinned: boolean }
+      ): void => fn(s)
       ipcRenderer.on(IPC.winStateChanged, handler)
       return () => ipcRenderer.off(IPC.winStateChanged, handler)
     }

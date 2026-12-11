@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Icon } from '@/components/Icon'
-import { dmArea } from '@/lib/danmaku'
 import {
   addSub,
   loadSubs,
@@ -176,71 +175,25 @@ export function Settings(): JSX.Element {
 
       <section className="section">
         <div className="section-head">
-          <h3 className="section-title">弹幕</h3>
-          <span className="section-more muted">走本机弹幕服务 127.0.0.1:9321</span>
-        </div>
-        <div className="panel">
-          <div className="kv">
-            <div className="kv-key">显示弹幕</div>
-            <div className="kv-value">
-              <button
-                type="button"
-                className={`switch${settings.danmaku ? ' on' : ''}`}
-                onClick={() => updateSettings({ danmaku: !settings.danmaku })}
-              >
-                <span />
-              </button>
-            </div>
-          </div>
-          <div className="kv">
-            <div className="kv-key">显示范围</div>
-            <div className="kv-value">
-              <div className="seg">
-                <button
-                  type="button"
-                  className={dmArea(settings.danmakuArea) < 1 ? 'on' : ''}
-                  onClick={() => updateSettings({ danmakuArea: 0.5 })}
-                >
-                  上半屏
-                </button>
-                <button
-                  type="button"
-                  className={dmArea(settings.danmakuArea) >= 1 ? 'on' : ''}
-                  onClick={() => updateSettings({ danmakuArea: 1 })}
-                >
-                  满屏
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="kv">
-            <div className="kv-key">不透明度</div>
-            <div className="kv-value">
-              <div className="seg">
-                {[0.55, 0.75, 0.95].map((v) => (
-                  <button
-                    type="button"
-                    key={v}
-                    className={Math.abs(settings.danmakuOpacity - v) < 0.05 ? 'on' : ''}
-                    onClick={() => updateSettings({ danmakuOpacity: v })}
-                  >
-                    {v === 0.55 ? '淡' : v === 0.75 ? '中' : '清晰'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-head">
           <h3 className="section-title">关于</h3>
         </div>
         <div className="panel">
           <div className="kv">
             <div className="kv-key">版本</div>
             <div className="kv-value mono">v{info?.version ?? '0.1.0'}</div>
+          </div>
+          <div className="kv">
+            <div className="kv-key">项目主页</div>
+            <div className="kv-value">
+              <button
+                type="button"
+                className="link-btn"
+                title="在浏览器里打开 GitHub 仓库"
+                onClick={() => void window.api.openExternal('https://github.com/sunmanxu/MovieSMX')}
+              >
+                github.com/sunmanxu/MovieSMX
+              </button>
+            </div>
           </div>
           <div className="kv">
             <div className="kv-key">数据目录</div>

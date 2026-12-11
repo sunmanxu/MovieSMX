@@ -178,7 +178,8 @@ function createWindow(): void {
     win?.show()
     if (win) win.webContents.send(IPC.winStateChanged, {
       maximized: win.isMaximized(),
-      fullScreen: win.isFullScreen()
+      fullScreen: win.isFullScreen(),
+      pinned: win.isAlwaysOnTop()
     })
   })
 
@@ -215,7 +216,8 @@ function createWindow(): void {
     if (!win) return
     win.webContents.send(IPC.winStateChanged, {
       maximized: win.isMaximized(),
-      fullScreen: win.isFullScreen()
+      fullScreen: win.isFullScreen(),
+      pinned: win.isAlwaysOnTop()
     })
   }
   win.on('maximize', pushState)

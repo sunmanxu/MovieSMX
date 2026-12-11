@@ -223,6 +223,34 @@ export function Player(): JSX.Element {
     setMiniOn(on)
   }
 
+  /*
+   * 小窗里鼠标停一会儿就只留画面：
+   * 除了 Artplayer 自己的控制条，连左上角剧集名和右上角三个窗口按钮一起淡出。
+   */
+  useEffect(() => {
+    if (!miniOn) return
+    let timer = 0
+    const IDLE = 2600
+    const wake = (): void => {
+      document.body.classList.remove('mx-idle')
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => document.body.classList.add('mx-idle'), IDLE)
+    }
+    wake()
+    window.addEventListener('mousemove', wake)
+    window.addEventListener('pointerdown', wake)
+    window.addEventListener('wheel', wake, { passive: true })
+    window.addEventListener('keydown', wake)
+    return () => {
+      window.clearTimeout(timer)
+      document.body.classList.remove('mx-idle')
+      window.removeEventListener('mousemove', wake)
+      window.removeEventListener('pointerdown', wake)
+      window.removeEventListener('wheel', wake)
+      window.removeEventListener('keydown', wake)
+    }
+  }, [miniOn])
+
   // 这次的进度记录（同一站点/影片/线路/集）
   const saved = useMemo(() => {
     for (const g of history) {

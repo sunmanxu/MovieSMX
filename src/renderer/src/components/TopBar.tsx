@@ -60,7 +60,7 @@ export function TopBar(): JSX.Element {
         <input
           ref={inputRef}
           value={wd}
-          placeholder="搜片名，回车同时问所有站点"
+          placeholder="搜片名"
           onChange={(e) => setWd(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') submit()

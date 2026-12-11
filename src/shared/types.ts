@@ -327,5 +327,6 @@ export const IPC = {
   winCloseAnswer: 'win:close-answer',
   winMini: 'win:mini',
   winMiniChanged: 'win:mini-changed',
+  winPin: 'win:pin',
   openExternal: 'app:open-external'
 } as const

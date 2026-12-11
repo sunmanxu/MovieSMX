@@ -13,6 +13,7 @@ interface Props {
     | 'min'
     | 'max'
     | 'restore'
+    | 'pin'
     | 'layers'
     | 'trash'
     | 'check'
@@ -121,6 +122,14 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
         <svg {...p}>
           <rect x="4" y="8" width="12" height="12" rx="1.5" />
           <path d="M8 8V5h11v11h-3" />
+        </svg>
+      )
+    case 'pin':
+      return (
+        <svg {...p}>
+          <path d="M10 3.5h4l1.7 6.2H8.3z" />
+          <path d="M4.5 9.7h15" />
+          <path d="M12 9.7V20.5" />
         </svg>
       )
     case 'layers':
