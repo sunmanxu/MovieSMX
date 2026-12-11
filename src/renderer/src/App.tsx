@@ -3,6 +3,7 @@ import { HashRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { Sidebar } from '@/components/Sidebar'
 import { TopBar } from '@/components/TopBar'
 import { WinBar } from '@/components/WinBar'
+import { CloseConfirm } from '@/components/CloseConfirm'
 import { Detail } from '@/pages/Detail'
 import { Home } from '@/pages/Home'
 import { Library } from '@/pages/Library'
@@ -35,6 +36,7 @@ function Layout(): JSX.Element {
         </div>
       </main>
       <WinBar />
+      <CloseConfirm />
       {toastText ? <div className="toast">{toastText}</div> : null}
     </div>
   )

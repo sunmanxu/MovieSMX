@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { app } from 'electron'
 import type {
@@ -262,7 +262,32 @@ export async function home(): Promise<HomeSection[]> {
     }
   }
 
+  // 存一份到盘上，下次启动先拿旧的把首页铺满，再在后台静默刷新
+  if (sections.length) writeHomeCache(sections)
+
   return sections
+}
+
+const HOME_CACHE = 'home-cache.json'
+
+function writeHomeCache(sections: HomeSection[]): void {
+  try {
+    writeFileSync(join(dataDir(), HOME_CACHE), JSON.stringify({ at: Date.now(), sections }), 'utf8')
+  } catch {
+    /* 写不进去只是少了预填，不影响功能 */
+  }
+}
+
+/** 上次的首页片单，超过三天就不要了（片源换得勤） */
+export function homeCached(): HomeSection[] {
+  try {
+    const raw = readFileSync(join(dataDir(), HOME_CACHE), 'utf8')
+    const data = JSON.parse(raw) as { at?: number; sections?: HomeSection[] }
+    if (!data.at || Date.now() - data.at > 3 * 86400_000) return []
+    return Array.isArray(data.sections) ? data.sections.filter((s) => s.items?.length) : []
+  } catch {
+    return []
+  }
 }
 
 /* ------------------------------------------------------------------ 搜索 */
@@ -673,3 +698,4 @@ export function seedPreset(): void {
     }
   ])
 }
+

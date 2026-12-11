@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { imgUrl } from '@/lib/img'
 
 interface Props {
   src?: string
@@ -14,9 +15,10 @@ export function Poster({ src, name, className }: Props): JSX.Element {
     <div className={`poster${className ? ` ${className}` : ''}`}>
       {show ? (
         <img
-          src={src}
+          src={imgUrl(src)}
           alt={name}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
         />

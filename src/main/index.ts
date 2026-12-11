@@ -1,14 +1,19 @@
-import { app, BrowserWindow, Menu, Tray, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/types'
 import { registerIpc } from './ipc'
+import { installImageCache, registerImageScheme } from './covers'
 import { ensureDanmakuService } from './danmakuService'
 import { migrateOnce, repairLocalSubs, seedPreset } from './service'
 import { JsonFile } from './store'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
+let quitting = false
+
+// 自定义图片协议必须在 app ready 之前登记
+registerImageScheme()
 
 /**
  * 缓存和单实例锁都放进自己的 data\profile，
@@ -33,6 +38,8 @@ interface WinState {
   width: number
   height: number
   maximized: boolean
+  /** 点关闭时怎么处理：ask 每次问、tray 缩到托盘、quit 直接退出 */
+  closeAction?: 'ask' | 'tray' | 'quit'
 }
 
 let winStore: JsonFile<WinState> | null = null
@@ -44,13 +51,15 @@ function winState(): JsonFile<WinState> {
 function saveBounds(): void {
   if (!win || win.isDestroyed() || win.isFullScreen()) return
   const b = win.getNormalBounds()
-  winState().set({
+  const maximized = win.isMaximized()
+  winState().update((cur) => ({
+    ...cur,
     x: b.x,
     y: b.y,
     width: b.width,
     height: b.height,
-    maximized: win.isMaximized()
-  })
+    maximized
+  }))
 }
 
 /** 托盘：点一下把窗口叫回来，右键能退出 */
@@ -64,6 +73,35 @@ function showWindow(): void {
   win.focus()
 }
 
+/** 缩到托盘：窗口留着，点托盘图标就回来 */
+function hideToTray(): void {
+  if (!win || win.isDestroyed()) return
+  win.hide()
+  try {
+    tray?.displayBalloon({
+      title: 'MovieSMX 还在后台',
+      content: '点托盘图标可以重新打开，右键可退出。',
+      iconType: 'info'
+    })
+  } catch {
+    /* 有些系统设了不弹气泡，忽略 */
+  }
+}
+
+/** 界面确认框的答复：exit 直接退，tray 缩托盘 */
+export function answerClose(action: 'exit' | 'tray', remember: boolean): void {
+  if (remember) {
+    winState().update((cur) => ({ ...cur, closeAction: action === 'exit' ? 'quit' : 'tray' }))
+    winState().flush()
+  }
+  if (action === 'exit') {
+    quitting = true
+    app.quit()
+    return
+  }
+  hideToTray()
+}
+
 function createTray(): void {
   if (tray) return
   const iconPath = app.isPackaged
@@ -72,13 +110,33 @@ function createTray(): void {
   const img = nativeImage.createFromPath(iconPath)
   tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
   tray.setToolTip('MovieSMX')
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
+
+  const buildMenu = (): Menu => {
+    const toTray = (winState().get().closeAction ?? 'ask') === 'tray'
+    return Menu.buildFromTemplate([
       { label: '显示 MovieSMX', click: () => showWindow() },
+      { type: 'separator' },
+      {
+        label: '点关闭时缩到托盘',
+        type: 'checkbox',
+        checked: toTray,
+        click: (item) => {
+          const next = item.checked ? 'tray' : 'quit'
+          winState().update((cur) => ({ ...cur, closeAction: next }))
+          winState().flush()
+        }
+      },
+      { label: '每次关闭都问我', click: () => {
+          winState().update((cur) => ({ ...cur, closeAction: 'ask' }))
+          winState().flush()
+          tray?.setContextMenu(buildMenu())
+        } },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() }
     ])
-  )
+  }
+
+  tray.setContextMenu(buildMenu())
   tray.on('click', () => showWindow())
   tray.on('double-click', () => showWindow())
   console.log('[tray] ready', iconPath)
@@ -129,9 +187,26 @@ function createWindow(): void {
   }
   win.on('resize', laterSave)
   win.on('move', laterSave)
-  win.on('close', () => {
+  win.on('close', (e) => {
     saveBounds()
     winState().flush()
+    if (quitting) return
+
+    const saved = winState().get().closeAction ?? 'ask'
+    if (saved === 'quit') return
+
+    e.preventDefault()
+    if (saved === 'tray') {
+      hideToTray()
+      return
+    }
+    // ask：交给界面里那个跟软件风格一致的确认框，别弹系统灰框
+    if (!win || win.webContents.isCrashed()) {
+      quitting = true
+      app.quit()
+      return
+    }
+    win.webContents.send(IPC.winCloseRequest)
   })
 
   const pushState = (): void => {
@@ -157,6 +232,10 @@ function createWindow(): void {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
+
+  ipcMain.handle(IPC.winCloseAnswer, (_e, action: 'exit' | 'tray', remember: boolean) =>
+    answerClose(action, remember)
+  )
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -173,6 +252,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.smx.moviesmx')
+    installImageCache()
     migrateOnce()
     repairLocalSubs()
     seedPreset()
@@ -186,6 +266,10 @@ if (!gotLock) {
     })
   })
 }
+
+app.on('before-quit', () => {
+  quitting = true
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

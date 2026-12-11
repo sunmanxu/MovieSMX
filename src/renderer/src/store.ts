@@ -133,11 +133,24 @@ export async function loadHome(force = false): Promise<void> {
   set({ homeLoading: true })
   try {
     const home = await window.api.home()
-    set({ home, homeLoaded: true })
+    // 拿回来是空的（站点全挂了）就别把已经铺好的旧片单清掉
+    if (home.length || !state.home.length) set({ home })
+    set({ homeLoaded: true })
   } catch (err) {
     toast(`首页加载失败：${(err as Error).message}`)
   } finally {
     set({ homeLoading: false })
+  }
+}
+
+/** 上次退出前存下的首页片单，只用来先把页面铺满，随后照样刷新 */
+export async function loadHomeCached(): Promise<void> {
+  if (state.home.length) return
+  try {
+    const home = await window.api.homeCached()
+    if (home.length && !state.home.length) set({ home })
+  } catch {
+    /* 没有缓存就算了 */
   }
 }
 

@@ -20,6 +20,7 @@ interface Props {
     | 'folder'
     | 'plus'
     | 'chat'
+    | 'power'
   size?: number
 }
 
@@ -167,6 +168,13 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
         <svg {...p}>
           <path d="M20 12a7.5 7.5 0 0 1-7.5 7.5H8L4 22v-4.4A7.5 7.5 0 0 1 12.5 4.5 7.5 7.5 0 0 1 20 12z" />
           <path d="M9 11h6M9 14.5h4" />
+        </svg>
+      )
+    case 'power':
+      return (
+        <svg {...p}>
+          <path d="M12 3.5v7.5" />
+          <path d="M7.2 6.4a7.5 7.5 0 1 0 9.6 0" />
         </svg>
       )
     default:

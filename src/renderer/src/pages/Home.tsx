@@ -4,7 +4,8 @@ import { Poster } from '@/components/Poster'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/Icon'
 import { fmtTime, relativeTime, watchPercent } from '@/lib/format'
-import { loadHome, useStore } from '@/store'
+import { imgCss } from '@/lib/img'
+import { loadHome, loadHomeCached, useStore } from '@/store'
 
 function Row({ children }: { children: ReactNode }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -34,7 +35,9 @@ export function Home(): JSX.Element {
   const loaded = useStore((s) => s.homeLoaded)
 
   useEffect(() => {
-    if (!loaded && !loading) void loadHome()
+    if (loaded || loading) return
+    // 先用上次的片单把页面铺满（封面也在本地缓存里，秒出），再静默刷新
+    void loadHomeCached().then(() => loadHome())
   }, [loaded, loading])
 
   // 「继续观看」挑最近看过、且没看完的那一部
@@ -52,7 +55,7 @@ export function Home(): JSX.Element {
     <div className="page">
       {resumeItem ? (
         <section className="billboard">
-          <div className="billboard-bg" style={{ backgroundImage: `url(${resumeItem.pic || resumeGroup?.pic || ''})` }} />
+          <div className="billboard-bg" style={{ backgroundImage: imgCss(resumeItem.pic || resumeGroup?.pic) }} />
           <div className="billboard-inner">
             <div className="billboard-copy">
               <div className="kicker">继续观看</div>
@@ -95,16 +98,6 @@ export function Home(): JSX.Element {
           </div>
         </section>
       ) : null}
-
-      <div className="home-head">
-        <div>
-          <h2 className="home-title">随便看看</h2>
-          <p className="home-sub">搜片用顶部搜索框，回车同时问所有站点</p>
-        </div>
-        <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void loadHome(true)}>
-          {loading ? <span className="spin" /> : <Icon name="refresh" size={14} />} 换一批
-        </button>
-      </div>
 
       {rest.length ? (
         <section className="section">

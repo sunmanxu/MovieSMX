@@ -16,6 +16,7 @@ const api = {
     syncAll: () => ipcRenderer.invoke(IPC.subsSyncAll)
   },
   home: () => ipcRenderer.invoke(IPC.home),
+  homeCached: () => ipcRenderer.invoke(IPC.homeCached),
   search: (wd: string, streamId?: string) => ipcRenderer.invoke(IPC.search, wd, streamId),
   onSearchChunk: (fn: (streamId: string, bundles: unknown[]) => void) => {
     const handler = (_e: unknown, streamId: string, bundles: unknown[]): void => fn(streamId, bundles)
@@ -54,6 +55,13 @@ const api = {
     max: () => ipcRenderer.invoke(IPC.winMax),
     close: () => ipcRenderer.invoke(IPC.winClose),
     state: () => ipcRenderer.invoke(IPC.winState),
+    answerClose: (action: 'exit' | 'tray', remember: boolean) =>
+      ipcRenderer.invoke(IPC.winCloseAnswer, action, remember),
+    onCloseRequest: (fn: () => void) => {
+      const handler = (): void => fn()
+      ipcRenderer.on(IPC.winCloseRequest, handler)
+      return () => ipcRenderer.off(IPC.winCloseRequest, handler)
+    },
     onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => {
       const handler = (_e: unknown, s: { maximized: boolean; fullScreen: boolean }): void => fn(s)
       ipcRenderer.on(IPC.winStateChanged, handler)

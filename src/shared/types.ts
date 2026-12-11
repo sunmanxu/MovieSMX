@@ -216,6 +216,7 @@ export const IPC = {
   subsSync: 'subs:sync',
   subsSyncAll: 'subs:sync-all',
   home: 'home:load',
+  homeCached: 'home:cached',
   search: 'search:query',
   searchChunk: 'search:chunk',
   detail: 'detail:get',
@@ -236,5 +237,7 @@ export const IPC = {
   winMax: 'win:max',
   winClose: 'win:close',
   winState: 'win:state',
-  winStateChanged: 'win:state-changed'
+  winStateChanged: 'win:state-changed',
+  winCloseRequest: 'win:close-request',
+  winCloseAnswer: 'win:close-answer'
 } as const

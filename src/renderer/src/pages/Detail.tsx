@@ -4,6 +4,7 @@ import type { PlayPayload, Vod } from '@shared/types'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
 import { lineLabel, metaLine, tidyText } from '@/lib/format'
+import { imgCss } from '@/lib/img'
 import { toggleFavorite, useStore } from '@/store'
 
 export function Detail(): JSX.Element {
@@ -93,7 +94,7 @@ export function Detail(): JSX.Element {
 
   return (
     <div className="page detail-page">
-      <div className="detail-bg" style={{ backgroundImage: `url(${detail.pic})` }} />
+      <div className="detail-bg" style={{ backgroundImage: imgCss(detail.pic) }} />
 
       <button type="button" className="back-link" onClick={() => navigate(-1)}>
         <Icon name="left" size={15} /> 返回

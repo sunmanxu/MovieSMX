@@ -42,6 +42,7 @@ export function registerIpc(win: BrowserWindow): void {
 
   // ---- 内容
   ipcMain.handle(IPC.home, () => svc.home())
+  ipcMain.handle(IPC.homeCached, () => svc.homeCached())
   ipcMain.handle(IPC.search, (_e, wd: string, streamId?: string) =>
     svc.search(wd, (bundles) => {
       if (streamId && !win.isDestroyed()) win.webContents.send(IPC.searchChunk, streamId, bundles)

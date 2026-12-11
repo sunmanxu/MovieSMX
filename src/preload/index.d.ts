@@ -33,6 +33,7 @@ declare global {
         syncAll: () => Promise<Subscription[]>
       }
       home: () => Promise<HomeSection[]>
+      homeCached: () => Promise<HomeSection[]>
       search: (wd: string, streamId?: string) => Promise<VodBundle[]>
       onSearchChunk: (fn: (streamId: string, bundles: VodBundle[]) => void) => () => void
       detail: (siteId: string, vodId: string) => Promise<VodDetail | null>
@@ -64,6 +65,8 @@ declare global {
         max: () => Promise<void>
         close: () => Promise<void>
         state: () => Promise<{ maximized: boolean; fullScreen: boolean }>
+        answerClose: (action: 'exit' | 'tray', remember: boolean) => Promise<void>
+        onCloseRequest: (fn: () => void) => () => void
         onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => () => void
       }
     }
