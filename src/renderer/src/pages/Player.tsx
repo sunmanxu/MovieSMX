@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import Artplayer from 'artplayer'
 import Hls from 'hls.js'
@@ -83,13 +84,77 @@ function hlsLoader(referer?: string) {
 const ICON_PATH = {
   left: '<path d="m14 5-7 7 7 7"/>',
   right: '<path d="m10 5 7 7-7 7"/>',
-  chat: '<path d="M20 12a7.5 7.5 0 0 1-7.5 7.5H8L4 22v-4.4A7.5 7.5 0 0 1 12.5 4.5 7.5 7.5 0 0 1 20 12z"/><path d="M9 11h6M9 14.5h4"/>',
+  /** 上一集：竖线 + 双左三角（skip back） */
+  skipPrev: '<path d="M6 5v14"/><path d="M18 6.5 9.5 12l8.5 5.5z"/>',
+  /** 下一集：右三角 + 竖线（skip next） */
+  skipNext: '<path d="M18 5v14"/><path d="M6 6.5 14.5 12 6 17.5z"/>',
   layers: '<path d="m12 3 8 4.5-8 4.5-8-4.5z"/><path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>'
 } as const
 
 function ctlHtml(icon: keyof typeof ICON_PATH, label: string): string {
   const svg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON_PATH[icon]}</svg>`
   return `<span class="mx-ctl">${svg}<span class="mx-ctl-txt">${label}</span></span>`
+}
+
+/** 齿轮角标（设置按钮右下角） */
+const GEAR =
+  '<circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3M5.4 5.4l2.1 2.1M16.5 16.5l2.1 2.1M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1"/>'
+const DM_CHECK = '<path d="m5 12.5 4.5 4.5L19 7"/>'
+const DM_CROSS = '<path d="M6 6l12 12M18 6 6 18"/>'
+
+/** 开关按钮右下角的小标记：开对勾、关斜杠 */
+function dmFlagSvg(on: boolean): string {
+  return `<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">${
+    on ? DM_CHECK : DM_CROSS
+  }</svg>`
+}
+
+/**
+ * 弹幕按钮：方框里一个「弹」字，右下角挂角标——
+ * 开关按钮挂对勾（关掉时变斜杠），设置按钮挂齿轮。
+ */
+function dmCtlHtml(kind: 'switch' | 'gear', on: boolean): string {
+  const mark =
+    kind === 'gear'
+      ? `<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">${GEAR}</svg>`
+      : dmFlagSvg(on)
+  return `<span class="mx-ctl"><span class="mx-dm-ic${on && kind === 'switch' ? ' on' : ''}"><i>弹</i><em class="mx-dm-flag ${kind}">${mark}</em></span></span>`
+}
+
+/** 面板里的一条滑杆设置 */
+function DmxSlider(props: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  onChange: (v: number) => void
+}): JSX.Element {
+  const pct = ((props.value - props.min) / Math.max(1, props.max - props.min)) * 100
+  return (
+    <div className="dmx-card">
+      <div className="dmx-card-head">
+        <span>{props.label}</span>
+        <b className="dmx-pill">
+          {props.value}
+          {props.unit ?? ''}
+        </b>
+      </div>
+      <div className="dmx-slider">
+        <div className="dmx-ticks" />
+        <input
+          type="range"
+          min={props.min}
+          max={props.max}
+          step={props.step ?? 1}
+          value={props.value}
+          style={{ '--pct': `${pct}%` } as CSSProperties}
+          onChange={(e) => props.onChange(Number(e.target.value))}
+        />
+      </div>
+    </div>
+  )
 }
 
 export function Player(): JSX.Element {
@@ -113,6 +178,7 @@ export function Player(): JSX.Element {
   const [drawer, setDrawer] = useState(false)
   const [tab, setTab] = useState<'ep' | 'src'>('ep')
   const [dmPanel, setDmPanel] = useState(false)
+  const [dmTab, setDmTab] = useState<'look' | 'play'>('look')
 
   const stageRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
@@ -233,7 +299,7 @@ export function Player(): JSX.Element {
     if (!dmPanel) return
     const onDown = (e: MouseEvent): void => {
       const el = e.target as HTMLElement
-      if (el.closest('.dm-panel') || el.closest('.dm-btn')) return
+      if (el.closest('.dmx-panel') || el.closest('.art-control')) return
       setDmPanel(false)
     }
     window.addEventListener('mousedown', onDown)
@@ -249,7 +315,7 @@ export function Player(): JSX.Element {
     [navigate, siteId, vodId]
   )
 
-  /* 控制条按钮的开关态：首/末集变暗，弹幕、选集开着时高亮 */
+  /* 控制条按钮的开关态：首/末集变暗，选集开着时高亮，弹幕开关换角标 */
   useEffect(() => {
     const mark = (el: HTMLElement | undefined, on: boolean, off: boolean): void => {
       if (!el) return
@@ -258,11 +324,13 @@ export function Player(): JSX.Element {
     }
     mark(ctlRef.current.mxPrev, false, prev < 0)
     mark(ctlRef.current.mxNext, false, next < 0)
-    mark(ctlRef.current.mxDm, dmOn, false)
     mark(ctlRef.current.mxEp, drawer, false)
-    const txt = ctlRef.current.mxDm?.querySelector('.mx-ctl-txt')
-    if (txt) txt.textContent = dm ? (dm.ok ? `弹幕 ${dm.count}` : '无弹幕') : '弹幕'
-  }, [art, prev, next, dmOn, drawer, dm])
+    mark(ctlRef.current.mxDm, false, !dmOn)
+    const ic = ctlRef.current.mxDm?.querySelector('.mx-dm-ic')
+    ic?.classList.toggle('on', dmOn)
+    const flag = ctlRef.current.mxDm?.querySelector('.mx-dm-flag')
+    if (flag) flag.innerHTML = dmFlagSvg(dmOn)
+  }, [art, prev, next, dmOn, drawer])
 
   /* 接着上次的进度播：历史是异步来的，等它到了再 seek */
   const seekedRef = useRef(false)
@@ -362,50 +430,58 @@ export function Player(): JSX.Element {
       setArt(art)
 
       /*
-       * 上一集 / 下一集 / 弹幕 / 选集直接挂进 Artplayer 自己的控制条（left 区，
-       * 排在播放键、音量、时间之后），高度自动跟播放键/设置键一致，也会跟着
-       * 控制条一起淡出。样式见 .mx-ctl：透明底，只有图标和文字。
+       * 底部按钮全部挂进 Artplayer 自己的控制条，高度自动跟播放键一致，也会
+       * 跟着控制条一起淡出。样式见 .mx-ctl / .mx-dm-ic：透明底，只有图标和字形。
+       *
+       * 左区：上一集(5) 播放(10) 下一集(15) 音量(20) 时间(30)
+       * 右区：选集(5) 弹幕开关(10) 弹幕设置(11) 截图(20) 设置(30) 画中画(40) 网页全屏(60) 全屏(70)
        */
       const ctl = art.controls
       ctlRef.current = {}
       const mountCtl = (
         name: string,
         index: number,
-        icon: keyof typeof ICON_PATH,
-        label: string,
+        position: 'left' | 'right',
+        html: string,
         tooltip: string,
         onClick: () => void
       ): void => {
         const el = ctl.add({
           name,
-          position: 'left',
+          position,
           index,
-          html: ctlHtml(icon, label),
+          html,
           tooltip,
           click: () => onClick()
         })
         if (el) ctlRef.current[name] = el
       }
-      mountCtl('mxPrev', 40, 'left', '上一集', '上一集', () => {
+      mountCtl('mxPrev', 5, 'left', ctlHtml('skipPrev', '上一集'), '上一集', () => {
         if (live.current.prev >= 0) goTo(lineIndex, live.current.prev)
       })
-      mountCtl('mxNext', 41, 'right', '下一集', '下一集', () => {
+      mountCtl('mxNext', 15, 'left', ctlHtml('skipNext', '下一集'), '下一集', () => {
         if (live.current.next >= 0) goTo(lineIndex, live.current.next)
       })
-      mountCtl('mxDm', 42, 'chat', '弹幕', '弹幕：左键开关，右键设置', () => {
+      mountCtl('mxEp', 5, 'right', ctlHtml('layers', '选集'), '选集', () => setDrawer((v) => !v))
+      mountCtl('mxDm', 10, 'right', dmCtlHtml('switch', live.current.dmOn), '弹幕开关', () => {
         updateSettings({ danmaku: !live.current.dmOn })
       })
-      mountCtl('mxEp', 43, 'layers', '选集', '选集', () => setDrawer((v) => !v))
+      mountCtl('mxDmSet', 11, 'right', dmCtlHtml('gear', false), '弹幕设置', () => {
+        setDmPanel((v) => !v)
+      })
 
-      // 弹幕按钮要能被右键点出设置面板（Artplayer 自己不吃这个事件）
-      const dmEl = ctlRef.current.mxDm
-      if (dmEl) {
-        dmEl.addEventListener('contextmenu', (e) => {
+      // 两个弹幕按钮都吃右键：开关右键直接跳设置面板
+      const bindCtx = (name: string, fn: () => void): void => {
+        const el = ctlRef.current[name]
+        if (!el) return
+        el.addEventListener('contextmenu', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          setDmPanel((v) => !v)
+          fn()
         })
       }
+      bindCtx('mxDmSet', () => setDmPanel((v) => !v))
+      bindCtx('mxDm', () => setDmPanel(true))
 
       art.on('video:timeupdate', () => save())
       art.on('video:pause', () => save(true))
@@ -472,6 +548,9 @@ export function Player(): JSX.Element {
         enabled={dmOn && Boolean(dm?.ok)}
         opacity={settings.danmakuOpacity ?? 0.85}
         area={settings.danmakuArea ?? 'half'}
+        fontSize={settings.danmakuFontSize ?? 25}
+        lineGap={settings.danmakuLineGap ?? 1.6}
+        speed={settings.danmakuSpeed ?? 150}
       />
 
       <div className="player-top">
@@ -485,64 +564,114 @@ export function Player(): JSX.Element {
       </div>
 
       {dmPanel ? (
-        <div className="dm-panel" role="dialog" aria-label="弹幕设置">
-          <div className="dm-head">
+        <div className="dmx-panel" role="dialog" aria-label="弹幕设置">
+          <div className="dmx-head">
             <span>弹幕设置</span>
-            <button type="button" className="dm-close" onClick={() => setDmPanel(false)} title="关闭">
+            <button type="button" className="dmx-close" onClick={() => setDmPanel(false)} title="关闭">
               <Icon name="close" size={13} />
             </button>
           </div>
 
-          <label className="dm-row dm-toggle">
-            <span>显示弹幕</span>
+          <div className="dmx-tabs" role="tablist">
             <button
               type="button"
-              className={`toggle${dmOn ? ' on' : ''}`}
-              onClick={() => updateSettings({ danmaku: !dmOn })}
-              aria-pressed={dmOn}
+              role="tab"
+              className={dmTab === 'look' ? 'on' : ''}
+              aria-selected={dmTab === 'look'}
+              onClick={() => setDmTab('look')}
             >
-              <span />
+              外观
             </button>
-          </label>
-
-          <div className="dm-row">
-            <span>不透明度</span>
-            <input
-              type="range"
-              min={20}
-              max={100}
-              step={5}
-              value={Math.round((settings.danmakuOpacity ?? 0.85) * 100)}
-              onChange={(e) => updateSettings({ danmakuOpacity: Number(e.target.value) / 100 })}
-            />
-            <b>{Math.round((settings.danmakuOpacity ?? 0.85) * 100)}%</b>
+            <button
+              type="button"
+              role="tab"
+              className={dmTab === 'play' ? 'on' : ''}
+              aria-selected={dmTab === 'play'}
+              onClick={() => setDmTab('play')}
+            >
+              播放
+            </button>
           </div>
 
-          <div className="dm-row">
-            <span>显示区域</span>
-            <div className="seg">
-              {(
-                [
-                  { k: 'full' as const, label: '全屏' },
-                  { k: 'half' as const, label: '半屏' },
-                  { k: 'quarter' as const, label: '1/4' }
-                ]
-              ).map((a) => (
+          {dmTab === 'look' ? (
+            <>
+              <div className="dmx-label">显示效果</div>
+              <DmxSlider
+                label="字体大小"
+                value={settings.danmakuFontSize ?? 25}
+                min={16}
+                max={40}
+                unit="px"
+                onChange={(v) => updateSettings({ danmakuFontSize: v })}
+              />
+              <DmxSlider
+                label="不透明度"
+                value={Math.round((settings.danmakuOpacity ?? 0.85) * 100)}
+                min={20}
+                max={100}
+                step={5}
+                unit="%"
+                onChange={(v) => updateSettings({ danmakuOpacity: v / 100 })}
+              />
+              <div className="dmx-card">
+                <div className="dmx-card-head">
+                  <span>显示区域</span>
+                </div>
+                <div className="dmx-seg">
+                  {(
+                    [
+                      { k: 'full' as const, label: '全屏' },
+                      { k: 'half' as const, label: '半屏' },
+                      { k: 'quarter' as const, label: '1/4' }
+                    ]
+                  ).map((a) => (
+                    <button
+                      type="button"
+                      key={a.k}
+                      className={(settings.danmakuArea ?? 'half') === a.k ? 'on' : ''}
+                      onClick={() => updateSettings({ danmakuArea: a.k })}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <DmxSlider
+                label="行间距"
+                value={Number((settings.danmakuLineGap ?? 1.6).toFixed(1))}
+                min={1.2}
+                max={3}
+                step={0.1}
+                onChange={(v) => updateSettings({ danmakuLineGap: v })}
+              />
+            </>
+          ) : (
+            <>
+              <div className="dmx-label">播放</div>
+              <div className="dmx-card dmx-row">
+                <span>显示弹幕</span>
                 <button
                   type="button"
-                  key={a.k}
-                  className={`seg-item${(settings.danmakuArea ?? 'half') === a.k ? ' on' : ''}`}
-                  onClick={() => updateSettings({ danmakuArea: a.k })}
+                  className={`toggle${dmOn ? ' on' : ''}`}
+                  onClick={() => updateSettings({ danmaku: !dmOn })}
+                  aria-pressed={dmOn}
                 >
-                  {a.label}
+                  <span />
                 </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="dm-foot muted">
-            {dm?.ok ? `本集共 ${dm.count} 条弹幕` : dm?.error || '这一集没找到弹幕'}
-          </div>
+              </div>
+              <DmxSlider
+                label="滚动速度"
+                value={settings.danmakuSpeed ?? 150}
+                min={60}
+                max={300}
+                step={10}
+                onChange={(v) => updateSettings({ danmakuSpeed: v })}
+              />
+              <div className="dmx-note">
+                {dm ? (dm.ok ? `本集共 ${dm.count} 条弹幕` : dm.error || '这一集没找到弹幕') : '弹幕加载中…'}
+              </div>
+            </>
+          )}
         </div>
       ) : null}
 

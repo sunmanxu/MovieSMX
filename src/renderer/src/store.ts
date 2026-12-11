@@ -24,7 +24,17 @@ interface State {
 const initial: State = {
   ready: false,
   info: null,
-  settings: { accent: '#3b82f6', homeLimit: 18, autoNext: true, danmaku: true, danmakuOpacity: 0.85, danmakuArea: 'half' },
+  settings: {
+    accent: '#3b82f6',
+    homeLimit: 18,
+    autoNext: true,
+    danmaku: true,
+    danmakuOpacity: 0.85,
+    danmakuArea: 'half',
+    danmakuFontSize: 25,
+    danmakuLineGap: 1.6,
+    danmakuSpeed: 150
+  },
   subs: [],
   history: [],
   favorites: [],

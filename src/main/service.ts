@@ -36,7 +36,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoNext: true,
   danmaku: true,
   danmakuOpacity: 0.85,
-  danmakuArea: 'half'
+  danmakuArea: 'half',
+  danmakuFontSize: 25,
+  danmakuLineGap: 1.6,
+  danmakuSpeed: 150
 }
 
 const settingsStore = new JsonFile<AppSettings>('settings.json', DEFAULT_SETTINGS)

@@ -8,16 +8,19 @@ interface Props {
   enabled: boolean
   opacity: number
   area: 'half' | 'full' | 'quarter'
+  /** 字号 px */
+  fontSize: number
+  /** 行间距倍数 */
+  lineGap: number
+  /** 滚动速度 px / 秒，越大越快 */
+  speed: number
 }
-
-const LANE_H = 27
-const SPEED = 150 // px / 秒，越大越快
 
 /**
  * 弹幕层：自己算位置，不用现成的弹幕库。
  * 视频暂停就整体冻住，往回拖就直接清屏重排。
  */
-export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Element {
+export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap, speed }: Props): JSX.Element {
   const layerRef = useRef<HTMLDivElement>(null)
   const ptrRef = useRef(0)
   const lastRef = useRef(0)
@@ -41,6 +44,8 @@ export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Elem
     let raf = 0
     let alive = true
     let spawnBudget = 6
+    const laneH = Math.max(14, Math.round(fontSize * lineGap))
+    const spd = Math.max(40, speed)
 
     const clear = (): void => {
       layer.replaceChildren()
@@ -51,17 +56,18 @@ export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Elem
       const el = document.createElement('span')
       el.className = 'dm-item'
       el.textContent = item.text
+      el.style.fontSize = `${fontSize}px`
       if (item.color) el.style.color = item.color
       layer.appendChild(el)
 
       const width = el.offsetWidth
       // 顶部/底部弹幕也一起排队滚动，规则统一就不会叠在一起
       const lane = pickLane(width)
-      el.style.top = `${lane * LANE_H}px`
+      el.style.top = `${lane * laneH}px`
       const span = layer.clientWidth + width
       el.style.setProperty('--from', `${layer.clientWidth}px`)
       el.style.setProperty('--to', `${-width}px`)
-      el.style.animationDuration = `${Math.max(6, span / SPEED)}s`
+      el.style.animationDuration = `${Math.max(6, span / spd)}s`
       el.addEventListener('animationend', () => el.remove(), { once: true })
     }
 
@@ -78,13 +84,13 @@ export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Elem
         }
       }
       // 下一条要等前一条的尾巴离开右边缘，否则文字会叠在一起
-      lanesRef.current[best] = Math.max(now, bestFree) + (width / SPEED) * 1000 + 260
+      lanesRef.current[best] = Math.max(now, bestFree) + (width / spd) * 1000 + 260
       return best
     }
 
     const countLanes = (): number => {
       const h = layer.clientHeight
-      return Math.max(1, Math.floor(h / LANE_H))
+      return Math.max(1, Math.floor(h / laneH))
     }
 
     const seekIndex = (t: number): number => {
@@ -136,7 +142,7 @@ export function Danmaku({ art, items, enabled, opacity, area }: Props): JSX.Elem
       cancelAnimationFrame(raf)
       clear()
     }
-  }, [art, items, enabled])
+  }, [art, items, enabled, fontSize, lineGap, speed])
 
   return (
     <div

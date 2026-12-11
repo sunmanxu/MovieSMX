@@ -225,6 +225,12 @@ export interface AppSettings {
   danmakuOpacity: number
   /** 弹幕铺满画面还是只占上半屏 */
   danmakuArea: 'half' | 'full' | 'quarter'
+  /** 弹幕字号 px（默认 25） */
+  danmakuFontSize: number
+  /** 弹幕行间距倍数（默认 1.6） */
+  danmakuLineGap: number
+  /** 弹幕滚动速度 px/s（默认 150，越大越快） */
+  danmakuSpeed: number
 }
 
 export interface AppInfo {
