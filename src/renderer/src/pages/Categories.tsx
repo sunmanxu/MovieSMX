@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CatKey, RatingHint, Vod } from '@shared/types'
+import type { CatKey, RatingHint, SiteCatKey, Vod } from '@shared/types'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/Icon'
 import { primeRatings, useStore } from '@/store'
 import { metaKeyOf } from '@/lib/rating'
+import { IpCategory } from './IpCategory'
 
 const CHIPS: { key: CatKey; label: string }[] = [
   { key: 'movie', label: '电影' },
   { key: 'tv', label: '剧集' },
   { key: 'show', label: '综艺' },
   { key: 'anime', label: '动漫' },
-  { key: 'doc', label: '纪录片' }
+  { key: 'doc', label: '纪录片' },
+  { key: 'marvel', label: '漫威' },
+  { key: 'dc', label: 'DC' }
 ]
+
+/** 漫威 / DC 走本地规则表的片池，不走站点分类接口 */
+const IP_KEYS = new Set<CatKey>(['marvel', 'dc'])
+const isIp = (k: CatKey): k is 'marvel' | 'dc' => IP_KEYS.has(k)
 
 type SortKey = 'default' | 'rating' | 'yearNew' | 'yearOld'
 
@@ -66,6 +73,8 @@ export function Categories(): JSX.Element {
   const sentinel = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (target: CatKey, next: number, reset: boolean): Promise<void> => {
+    if (isIp(target)) return
+    const siteCat = target as SiteCatKey
     // 换分类时新请求直接顶掉旧的；同分类滚动时不允许并发
     if (!reset && busyRef.current) return
     if (!reset && !hasMoreRef.current) return
@@ -74,7 +83,7 @@ export function Categories(): JSX.Element {
     setLoading(true)
     setErr('')
     try {
-      const res = await window.api.categoryFeed(target, next)
+      const res = await window.api.categoryFeed(siteCat, next)
       if (seq !== seqRef.current) return
       setItems((prev) => {
         if (reset) return res.items
@@ -136,6 +145,7 @@ export function Categories(): JSX.Element {
 
   // 触底再拉一页
   useEffect(() => {
+    if (isIp(cat)) return
     const el = sentinel.current
     if (!el) return
     const root = document.querySelector('.app-content')
@@ -171,32 +181,38 @@ export function Categories(): JSX.Element {
           ))}
         </div>
         <div className="cat-tools">
-          <span className="cat-sort-label">排序</span>
-          <div className="seg seg-sm" role="group" aria-label="排序方式">
-            {SORTS.map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                title={s.tip}
-                className={sort === s.key ? 'on' : ''}
-                onClick={() => {
-                  setSort(s.key)
-                  localStorage.setItem(SORT_KEY, s.key)
-                }}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-          {items.length ? (
-            <span className="cat-count">
-              {sort === 'rating' ? `${items.length} 部 · 已评分 ${ratedCount}` : `${items.length} 部`}
-            </span>
-          ) : null}
+          {isIp(cat) ? null : (
+            <>
+              <span className="cat-sort-label">排序</span>
+              <div className="seg seg-sm" role="group" aria-label="排序方式">
+                {SORTS.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    title={s.tip}
+                    className={sort === s.key ? 'on' : ''}
+                    onClick={() => {
+                      setSort(s.key)
+                      localStorage.setItem(SORT_KEY, s.key)
+                    }}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+              {items.length ? (
+                <span className="cat-count">
+                  {sort === 'rating' ? `${items.length} 部 · 已评分 ${ratedCount}` : `${items.length} 部`}
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
 
-      {items.length ? (
+      {isIp(cat) ? <IpCategory key={cat} owner={cat} /> : null}
+
+      {!isIp(cat) && items.length ? (
         <div className="home-grid cat-grid">
           {shown.map((vod) => (
             <VodCard key={`${vod.siteId}-${vod.vodId}`} vod={vod} />
@@ -204,7 +220,7 @@ export function Categories(): JSX.Element {
         </div>
       ) : null}
 
-      {!items.length && loading ? (
+      {!isIp(cat) && !items.length && loading ? (
         <div className="home-grid cat-grid">
           {Array.from({ length: 12 }, (_, i) => (
             <div className="vod-card" key={i}>
@@ -217,7 +233,7 @@ export function Categories(): JSX.Element {
         </div>
       ) : null}
 
-      {err ? (
+      {!isIp(cat) && err ? (
         <div className="cat-empty">
           <Icon name="folder" size={24} />
           <p>{err}</p>
@@ -227,11 +243,15 @@ export function Categories(): JSX.Element {
         </div>
       ) : null}
 
-      <div className="cat-foot">
-        {loading && items.length ? <span className="spin" /> : null}
-        {!loading && items.length && !hasMore ? <span>到底了</span> : null}
-      </div>
-      <div ref={sentinel} style={{ height: 1 }} />
+      {isIp(cat) ? null : (
+        <>
+          <div className="cat-foot">
+            {loading && items.length ? <span className="spin" /> : null}
+            {!loading && items.length && !hasMore ? <span>到底了</span> : null}
+          </div>
+          <div ref={sentinel} style={{ height: 1 }} />
+        </>
+      )}
     </div>
   )
 }

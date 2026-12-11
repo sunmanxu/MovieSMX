@@ -33,6 +33,8 @@ export interface Vod {
   name: string
   /** 别名（采集站 vod_sub 里常有英文原名，烂番茄要靠它搜） */
   sub?: string
+  /** 漫威/DC 归属（只有这两个分类里才有） */
+  ip?: import('./ipdb').IpTag
   pic: string
   remarks: string
   year: string
@@ -178,7 +180,11 @@ export interface LiveGroup {
   channels: LiveChannel[]
 }
 
-export type CatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc'
+/** 片源大类；marvel / dc 是本地规则表认出来的宇宙分类，不走站点分类接口 */
+export type CatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc' | 'marvel' | 'dc'
+
+/** 站点分类接口只认这几个 */
+export type SiteCatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc'
 
 export interface CatFeed {
   items: Vod[]
@@ -291,6 +297,7 @@ export const IPC = {
   metaDetail: 'meta:detail',
   metaComments: 'meta:comments',
   metaRating: 'meta:rating',
+  ipFeed: 'ip:feed',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
   updateInstall: 'update:install',

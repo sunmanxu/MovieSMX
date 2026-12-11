@@ -40,6 +40,12 @@ declare global {
       }
       home: () => Promise<HomeSection[]>
       homeCached: () => Promise<HomeSection[]>
+      ip: {
+        feed: (
+          owner: 'marvel' | 'dc',
+          force?: boolean
+        ) => Promise<{ items: Vod[]; running: boolean; done: number; total: number; at: number }>
+      }
       categoryFeed: (bucket: CatKey, page: number) => Promise<CatFeed>
       search: (wd: string, streamId?: string) => Promise<VodBundle[]>
       onSearchChunk: (fn: (streamId: string, bundles: VodBundle[]) => void) => () => void

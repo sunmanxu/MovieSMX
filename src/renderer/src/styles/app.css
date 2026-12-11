@@ -2194,6 +2194,41 @@ a.section-more:hover {
   font-size: 11.5px;
 }
 
+/* ------------------------------------------------------- 漫威 / DC 分类 */
+.ip-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.ip-tools {
+  gap: 10px;
+  padding-bottom: 2px;
+}
+
+.ip-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ip-group-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--text-1);
+}
+
+.ip-group-title .muted {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ip-rescan {
+  margin-left: auto;
+}
+
 /* 分段标题右边一排按钮 */
 .head-actions {
   display: flex;

@@ -6,6 +6,7 @@ import { fetchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
 import * as meta from './meta'
 import * as svc from './service'
+import * as ipfeed from './ipfeed'
 
 function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean; pinned: boolean } {
   return { maximized: win.isMaximized(), fullScreen: win.isFullScreen(), pinned }
@@ -165,6 +166,7 @@ export function registerIpc(win: BrowserWindow): void {
   // ---- 豆瓣 / 烂番茄
   ipcMain.handle(IPC.metaDetail, (_e, name: string, year: string) => meta.metaDetail(name, year))
   ipcMain.handle(IPC.metaComments, (_e, name: string, year: string) => meta.cachedComments(name, year))
+  ipcMain.handle(IPC.ipFeed, (_e, owner: 'marvel' | 'dc', force?: boolean) => ipfeed.ipFeed(owner, force))
   ipcMain.handle(IPC.metaHints, (_e, list: { name: string; year: string }[]) => meta.metaHints(list))
   ipcMain.handle(IPC.metaWarm, (_e, list: { name: string; year: string; sub?: string }[]) =>
     meta.metaWarm(list, (hint) => {
