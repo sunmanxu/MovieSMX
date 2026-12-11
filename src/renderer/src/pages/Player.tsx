@@ -79,6 +79,19 @@ function hlsLoader(referer?: string) {
   }
 }
 
+/** 控制条图标：和 Icon 组件同一套 24 网格线性风格，直接内联成字符串给 Artplayer */
+const ICON_PATH = {
+  left: '<path d="m14 5-7 7 7 7"/>',
+  right: '<path d="m10 5 7 7-7 7"/>',
+  chat: '<path d="M20 12a7.5 7.5 0 0 1-7.5 7.5H8L4 22v-4.4A7.5 7.5 0 0 1 12.5 4.5 7.5 7.5 0 0 1 20 12z"/><path d="M9 11h6M9 14.5h4"/>',
+  layers: '<path d="m12 3 8 4.5-8 4.5-8-4.5z"/><path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>'
+} as const
+
+function ctlHtml(icon: keyof typeof ICON_PATH, label: string): string {
+  const svg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON_PATH[icon]}</svg>`
+  return `<span class="mx-ctl">${svg}<span class="mx-ctl-txt">${label}</span></span>`
+}
+
 export function Player(): JSX.Element {
   const { siteId = '', vodId = '', line = '0', ep = '0' } = useParams()
   const lineIndex = Number(line) || 0
@@ -104,6 +117,8 @@ export function Player(): JSX.Element {
   const stageRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
   const lastSaveRef = useRef(0)
+  /** 注入到 Artplayer 控制条里的四个按钮 */
+  const ctlRef = useRef<Record<string, HTMLElement | undefined>>({})
 
   const detail = payload?.detail ?? null
   const lines = detail?.lines ?? []
@@ -111,6 +126,10 @@ export function Player(): JSX.Element {
   const episode = currentLine?.episodes[epIndex]
   const prev = epIndex > 0 ? epIndex - 1 : -1
   const next = currentLine && epIndex < currentLine.episodes.length - 1 ? epIndex + 1 : -1
+
+  /** 按钮的回调要读最新状态，闭包存不住 */
+  const live = useRef({ prev: -1, next: -1, dmOn, dm, drawer })
+  live.current = { prev, next, dmOn, dm, drawer }
 
   // 这次的进度记录（同一站点/影片/线路/集）
   const saved = useMemo(() => {
@@ -230,6 +249,21 @@ export function Player(): JSX.Element {
     [navigate, siteId, vodId]
   )
 
+  /* 控制条按钮的开关态：首/末集变暗，弹幕、选集开着时高亮 */
+  useEffect(() => {
+    const mark = (el: HTMLElement | undefined, on: boolean, off: boolean): void => {
+      if (!el) return
+      el.classList.toggle('mx-on', on)
+      el.classList.toggle('mx-off', off)
+    }
+    mark(ctlRef.current.mxPrev, false, prev < 0)
+    mark(ctlRef.current.mxNext, false, next < 0)
+    mark(ctlRef.current.mxDm, dmOn, false)
+    mark(ctlRef.current.mxEp, drawer, false)
+    const txt = ctlRef.current.mxDm?.querySelector('.mx-ctl-txt')
+    if (txt) txt.textContent = dm ? (dm.ok ? `弹幕 ${dm.count}` : '无弹幕') : '弹幕'
+  }, [art, prev, next, dmOn, drawer, dm])
+
   /* 接着上次的进度播：历史是异步来的，等它到了再 seek */
   const seekedRef = useRef(false)
   useEffect(() => {
@@ -327,6 +361,52 @@ export function Player(): JSX.Element {
       artRef.current = art
       setArt(art)
 
+      /*
+       * 上一集 / 下一集 / 弹幕 / 选集直接挂进 Artplayer 自己的控制条（left 区，
+       * 排在播放键、音量、时间之后），高度自动跟播放键/设置键一致，也会跟着
+       * 控制条一起淡出。样式见 .mx-ctl：透明底，只有图标和文字。
+       */
+      const ctl = art.controls
+      ctlRef.current = {}
+      const mountCtl = (
+        name: string,
+        index: number,
+        icon: keyof typeof ICON_PATH,
+        label: string,
+        tooltip: string,
+        onClick: () => void
+      ): void => {
+        const el = ctl.add({
+          name,
+          position: 'left',
+          index,
+          html: ctlHtml(icon, label),
+          tooltip,
+          click: () => onClick()
+        })
+        if (el) ctlRef.current[name] = el
+      }
+      mountCtl('mxPrev', 40, 'left', '上一集', '上一集', () => {
+        if (live.current.prev >= 0) goTo(lineIndex, live.current.prev)
+      })
+      mountCtl('mxNext', 41, 'right', '下一集', '下一集', () => {
+        if (live.current.next >= 0) goTo(lineIndex, live.current.next)
+      })
+      mountCtl('mxDm', 42, 'chat', '弹幕', '弹幕：左键开关，右键设置', () => {
+        updateSettings({ danmaku: !live.current.dmOn })
+      })
+      mountCtl('mxEp', 43, 'layers', '选集', '选集', () => setDrawer((v) => !v))
+
+      // 弹幕按钮要能被右键点出设置面板（Artplayer 自己不吃这个事件）
+      const dmEl = ctlRef.current.mxDm
+      if (dmEl) {
+        dmEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setDmPanel((v) => !v)
+        })
+      }
+
       art.on('video:timeupdate', () => save())
       art.on('video:pause', () => save(true))
       art.on('video:error', () => setError('视频加载失败：地址可能失效、需要 Referer，或者需要解析接口'))
@@ -395,63 +475,12 @@ export function Player(): JSX.Element {
       />
 
       <div className="player-top">
-        <button type="button" className="glass-btn back" title="返回（Esc）" onClick={() => navigate(-1)}>
-          <Icon name="left" size={16} />
+        <button type="button" className="player-back" title="返回（Esc）" onClick={() => navigate(-1)}>
+          <Icon name="left" size={20} />
         </button>
         <div className="player-title">
           <span className="pt-name">{detail?.name ?? '加载中'}</span>
           <span className="pt-sub">{episode?.name ?? ''}</span>
-        </div>
-      </div>
-
-      {/* 底部工具条：集数切换 + 弹幕 + 选集 */}
-      <div className="player-bottom">
-        <div className="pb-group">
-          <button
-            type="button"
-            className="pb-btn"
-            disabled={prev < 0}
-            onClick={() => goTo(lineIndex, prev)}
-            title="上一集"
-          >
-            <Icon name="left" size={15} />
-            <span>上一集</span>
-          </button>
-          <button
-            type="button"
-            className="pb-btn"
-            disabled={next < 0}
-            onClick={() => goTo(lineIndex, next)}
-            title="下一集"
-          >
-            <span>下一集</span>
-            <Icon name="right" size={15} />
-          </button>
-        </div>
-
-        <div className="pb-group">
-          <button
-            type="button"
-            className={`pb-btn dm-btn${dmOn ? ' on' : ''}`}
-            title={`${dm?.error ?? (dmOn ? '关闭弹幕' : '打开弹幕')}（右键弹幕设置）`}
-            onClick={() => updateSettings({ danmaku: !dmOn })}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setDmPanel((v) => !v)
-            }}
-          >
-            <Icon name="chat" size={15} />
-            <span>{dm ? (dm.ok ? `弹幕 ${dm.count}` : '无弹幕') : '弹幕'}</span>
-          </button>
-          <button
-            type="button"
-            className={`pb-btn${drawer ? ' on' : ''}`}
-            onClick={() => setDrawer((v) => !v)}
-            title="选集"
-          >
-            <Icon name="layers" size={15} />
-            <span>选集</span>
-          </button>
         </div>
       </div>
 

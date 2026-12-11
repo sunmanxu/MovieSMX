@@ -68,13 +68,32 @@ let running = 0
 /** 详情页优先插队，海报角标慢慢排队，否则点开一部片要等 40 张卡查完 */
 const qHigh: (() => void)[] = []
 const qLow: (() => void)[] = []
-const GAP = 620
+/** 并发 3 条、间隔 200ms：豆瓣手机版是普通 HTML 页，比 JSON 接口耐受得多 */
+const GAP_MIN = 200
+const GAP_MAX = 1400
+let gap = GAP_MIN
 let lastAt = 0
+let okStreak = 0
+const MAX_PARALLEL = 3
+
+/** 被限流就把节奏放慢，连续成功再慢慢收回（自适应，不用人工盯） */
+function noteResult(ok: boolean): void {
+  if (!ok) {
+    okStreak = 0
+    gap = Math.min(GAP_MAX, Math.round(gap * 1.7))
+    return
+  }
+  okStreak++
+  if (okStreak >= 2) {
+    okStreak = 0
+    gap = Math.max(GAP_MIN, Math.round(gap * 0.9))
+  }
+}
 
 async function slot(high = false): Promise<void> {
-  if (running >= 1) await new Promise<void>((r) => (high ? qHigh : qLow).push(r))
+  if (running >= MAX_PARALLEL) await new Promise<void>((r) => (high ? qHigh : qLow).push(r))
   running++
-  const wait = GAP - (Date.now() - lastAt)
+  const wait = gap - (Date.now() - lastAt)
   if (wait > 0) await new Promise((r) => setTimeout(r, wait))
   lastAt = Date.now()
 }
@@ -98,8 +117,14 @@ async function getText(url: string, referer: string, mobile = false, timeout = 1
       },
       signal: ctl.signal
     })
+    // 403 / 429 / 5xx 才是被限流或抽风，正常 200（哪怕查不到片）都算通
+    noteResult(res.ok)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return await res.text()
+  } catch (e) {
+    // 带 HTTP 状态码的失败上面已经记过一次，别重复翻倍；网络异常/超时在这里补记
+    if (!(e instanceof Error) || !/^HTTP \d/.test(e.message)) noteResult(false)
+    throw e
   } finally {
     clearTimeout(timer)
   }
@@ -509,6 +534,17 @@ export function metaHint(name: string, year: string): RatingHint | null {
   return null
 }
 
+/** 列表页一次性把所有已缓存的角标捞出来：只读内存，0 网络，一次 IPC 到位 */
+export function metaHints(list: { name: string; year: string }[]): RatingHint[] {
+  const out: RatingHint[] = []
+  for (const it of list) {
+    if (!it?.name) continue
+    const h = metaHint(it.name, it.year ?? '')
+    if (h) out.push(h)
+  }
+  return out
+}
+
 const touched = new Set<string>()
 
 /** 卡片露头时调用：没查过的排队去查，查完通过事件推回去 */
@@ -538,6 +574,40 @@ export function metaTouch(name: string, year: string, push: (hint: RatingHint) =
       push(h)
     })
     .catch(() => undefined)
+}
+
+/**
+ * 整页预热：列表一出来就把所有还没查过的片名排进低优先级队列。
+ * 用户往下滚的时候角标大多已经查好了，不用等他滚到哪查到哪。
+ */
+export function metaWarm(list: { name: string; year: string }[], push: (hint: RatingHint) => void): number {
+  let queued = 0
+  for (const it of list) {
+    if (!it?.name) continue
+    const year = it.year ?? ''
+    const key = metaKey(it.name, year)
+    if (metaHint(it.name, year)) continue
+    if (touched.has(key) || inflight.has(key)) continue
+    const full = load()[key]
+    if (full && Date.now() - full.at < TTL) continue
+    touched.add(key)
+    queued++
+    void (async (): Promise<RatingHint | null> => {
+      await slot()
+      try {
+        return await fetchScore(it.name, year)
+      } finally {
+        free()
+      }
+    })()
+      .then((h) => {
+        if (!h) return
+        putScore(h)
+        push(h)
+      })
+      .catch(() => undefined)
+  }
+  return queued
 }
 
 /** 短评：详情页展开时直接读缓存（抓详情页时顺手就存下了） */

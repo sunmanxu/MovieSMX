@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import type { VodBundle } from '@shared/types'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
+import { primeRatings } from '@/store'
 
 export function Search(): JSX.Element {
   const [params] = useSearchParams()
@@ -43,6 +44,12 @@ export function Search(): JSX.Element {
 
   const sources = items.reduce((n, b) => n + b.items.length, 0)
 
+  // 搜索结果里带年份，缓存过的角标一次点亮
+  useEffect(() => {
+    if (!items.length) return
+    void primeRatings(items.map((b) => ({ name: b.name, year: b.year ?? '' })))
+  }, [items])
+
   return (
     <div className="page">
       <div className="page-head">
@@ -79,7 +86,7 @@ export function Search(): JSX.Element {
               to={`/detail/${encodeURIComponent(first.siteId)}/${encodeURIComponent(first.vodId)}`}
             >
               <div className="result-poster">
-                <Poster src={bundle.pic} name={bundle.name} />
+                <Poster src={bundle.pic} name={bundle.name} year={bundle.year} />
                 {bundle.items.length > 1 ? (
                   <span className="result-badge">{bundle.items.length} 个源</span>
                 ) : null}

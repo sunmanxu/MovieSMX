@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CatKey, Vod } from '@shared/types'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/Icon'
+import { primeRatings } from '@/store'
 
 const CHIPS: { key: CatKey; label: string }[] = [
   { key: 'movie', label: '电影' },
@@ -71,6 +72,12 @@ export function Categories(): JSX.Element {
     setHasMore(true)
     void load(cat, 0, true)
   }, [cat, load])
+
+  // 片单到手先把已缓存的豆瓣/番茄角标一次点亮（只读内存，秒回）
+  useEffect(() => {
+    if (!items.length) return
+    void primeRatings(items.map((v) => ({ name: v.name, year: v.year ?? '' })))
+  }, [items])
 
   // 触底再拉一页
   useEffect(() => {

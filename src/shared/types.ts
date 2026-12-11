@@ -276,6 +276,8 @@ export interface UpdateProgress {
 export const IPC = {
   info: 'app:info',
   metaTouch: 'meta:touch',
+  metaHints: 'meta:hints',
+  metaWarm: 'meta:warm',
   metaDetail: 'meta:detail',
   metaComments: 'meta:comments',
   metaRating: 'meta:rating',

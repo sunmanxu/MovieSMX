@@ -24,10 +24,13 @@ const EXTS = ['jpg', 'png', 'webp', 'gif', 'avif', 'bmp']
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const MAX_FILES = 4000
-/** 同时下载上限：别把 Chromium 的 6 条连接全占死，否则后面所有封面一起饿死 */
-const MAX_DL = 6
+/**
+ * 同时下载上限：18 个采集站分属不同域名，Chromium 的 6 连接限制是按 host 算的，
+ * 所以这里可以放开到 14 条并行；同一 host 仍会被网络栈自己排队，不会把图床打死。
+ */
+const MAX_DL = 14
 /** 单张图最多等这么久，超了就放弃（图床会把请求挂住不返回） */
-const DL_TIMEOUT = 9000
+const DL_TIMEOUT = 7000
 
 let running = 0
 const waiters: (() => void)[] = []

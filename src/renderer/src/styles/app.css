@@ -1489,6 +1489,33 @@ a.section-more:hover {
   color: #fff;
 }
 
+/*
+ * 我们自己注入到控制条里的四个按钮（上一集 / 下一集 / 弹幕 / 选集）：
+ * 无底色、无边框，只有图标 + 文字，跟播放键、设置键同一行同一高度。
+ */
+.art-video-player .art-control .mx-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 4px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.art-video-player .art-control .mx-ctl-txt {
+  font-size: 12.5px;
+}
+
+.art-video-player .art-control.mx-on {
+  color: #7cb0ff;
+}
+
+.art-video-player .art-control.mx-off {
+  opacity: 0.32;
+  pointer-events: none;
+}
+
 .art-video-player .art-setting-panel,
 .art-video-player .art-contextmenus {
   border-radius: 10px;
@@ -2685,74 +2712,26 @@ a.section-more:hover {
   width: auto;
 }
 
-/* ================================================ 播放页底部工具条 */
+/* ================================================ 播放页返回键（纯箭头，无底） */
 
-.player-bottom {
-  position: absolute;
-  left: 50%;
-  bottom: 84px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(14, 16, 20, 0.72);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
-  z-index: 55;
-  opacity: 0;
-  transition: opacity 220ms var(--ease), transform 220ms var(--ease);
-  pointer-events: none;
-  -webkit-app-region: no-drag;
-}
-
-.player-page:hover .player-bottom,
-.player-bottom:hover {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.pb-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.pb-group + .pb-group {
-  padding-left: 8px;
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.pb-btn {
+.player-back {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  width: 32px;
   height: 32px;
-  padding: 0 11px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  color: #dfe4ec;
-  font-size: 12.5px;
-  white-space: nowrap;
-  transition: background 150ms var(--ease), color 150ms var(--ease);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  transition: color 150ms var(--ease), transform 150ms var(--ease);
 }
 
-.pb-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+.player-back:hover {
+  background: transparent;
   color: #fff;
-}
-
-.pb-btn:disabled {
-  opacity: 0.32;
-  cursor: not-allowed;
-}
-
-.pb-btn.on {
-  color: #9cc4ff;
-  border-color: rgba(59, 130, 246, 0.5);
-  background: rgba(59, 130, 246, 0.16);
+  transform: translateX(-2px);
 }
 
 /* 弹幕设置面板 */
@@ -2760,7 +2739,7 @@ a.section-more:hover {
 .dm-panel {
   position: absolute;
   left: 50%;
-  bottom: 132px;
+  bottom: 92px;
   transform: translateX(-50%);
   width: 286px;
   padding: 12px 14px 12px;

@@ -13,44 +13,53 @@ interface Props {
   noBadge?: boolean
 }
 
-/** 海报：图挂了就退化成首字占位，不留一片空白 */
+/**
+ * 海报：图挂了就退化成首字占位，不留一片空白。
+ *
+ * 这里不用原生 loading="lazy"（它只在快进屏幕时才开始下载，一滚就得等），
+ * 改成自己提前 1000px 预取封面 + 评分：滚动到的时候图已经在磁盘缓存里了。
+ */
 export function Poster({ src, name, year, className, noBadge }: Props): JSX.Element {
   const [broken, setBroken] = useState(false)
-  const [seen, setSeen] = useState(false)
+  const [near, setNear] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const key = year !== undefined ? metaKeyOf(name, year) : ''
   const rating = useStore((s) => (key ? s.ratings[key] : undefined))
 
-  // 卡片滚进视野再去问评分，别一上来就把几百个片名砸给豆瓣
   useEffect(() => {
-    if (noBadge || seen || !box.current) return
     const el = box.current
+    if (!el || near) return
+    // 老环境没有 IntersectionObserver 就直接加载，不至于白屏
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setSeen(true)
+          setNear(true)
           io.disconnect()
         }
       },
-      { rootMargin: '200px 0px' }
+      { rootMargin: '1000px 0px' }
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [noBadge, seen])
+  }, [near])
 
+  // 滚进预取范围再去问评分，别一上来就把几百个片名砸给豆瓣
   useEffect(() => {
-    if (!seen || noBadge) return
+    if (!near || noBadge) return
     void touchRating(name, year ?? '')
-  }, [seen, noBadge, name, year])
+  }, [near, noBadge, name, year])
 
   const show = Boolean(src) && !broken
   return (
     <div className={`poster${className ? ` ${className}` : ''}`} ref={box}>
-      {show ? (
+      {show && near ? (
         <img
           src={imgUrl(src)}
           alt={name}
-          loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}

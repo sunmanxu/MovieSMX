@@ -36,6 +36,8 @@ const api = {
     detail: (name: string, year: string) => ipcRenderer.invoke(IPC.metaDetail, name, year),
     comments: (name: string, year: string) => ipcRenderer.invoke(IPC.metaComments, name, year),
     touch: (name: string, year: string) => ipcRenderer.invoke(IPC.metaTouch, name, year),
+    hints: (list: { name: string; year: string }[]) => ipcRenderer.invoke(IPC.metaHints, list),
+    warm: (list: { name: string; year: string }[]) => ipcRenderer.invoke(IPC.metaWarm, list),
     onRating: (fn: (hint: { key: string; douban?: number; doubanCount?: number; tomato?: number }) => void) => {
       const handler = (
         _e: unknown,

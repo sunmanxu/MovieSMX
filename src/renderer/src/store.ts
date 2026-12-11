@@ -94,6 +94,34 @@ export async function touchRating(name: string, year: string): Promise<void> {
   }
 }
 
+/** 列表页拿到片单后先来一发：缓存里有的角标一次全亮，没缓存的整页丢给主进程预热 */
+export async function primeRatings(list: { name: string; year: string }[]): Promise<void> {
+  if (!list.length) return
+  let hints: RatingHint[] = []
+  try {
+    hints = await window.api.meta.hints(list)
+  } catch {
+    /* 读缓存失败不影响后面的预热 */
+  }
+  if (hints.length) {
+    const next = { ...state.ratings }
+    let added = false
+    for (const h of hints) {
+      if (!next[h.key]) {
+        next[h.key] = h
+        added = true
+      }
+    }
+    if (added) set({ ratings: next })
+  }
+  // 剩下没缓存的，一次全交给主进程排队查，滚下来就有角标（缓存命中率是 0 时这条最关键）
+  try {
+    void window.api.meta.warm(list)
+  } catch {
+    /* ignore */
+  }
+}
+
 export async function loadSubs(): Promise<void> {
   set({ subs: await window.api.subs.list() })
 }

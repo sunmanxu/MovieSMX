@@ -71,6 +71,12 @@ export function registerIpc(win: BrowserWindow): void {
   // ---- 豆瓣 / 烂番茄
   ipcMain.handle(IPC.metaDetail, (_e, name: string, year: string) => meta.metaDetail(name, year))
   ipcMain.handle(IPC.metaComments, (_e, name: string, year: string) => meta.cachedComments(name, year))
+  ipcMain.handle(IPC.metaHints, (_e, list: { name: string; year: string }[]) => meta.metaHints(list))
+  ipcMain.handle(IPC.metaWarm, (_e, list: { name: string; year: string }[]) =>
+    meta.metaWarm(list, (hint) => {
+      if (!win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
+    })
+  )
   ipcMain.handle(IPC.metaTouch, (_e, name: string, year: string) => {
     const cached = meta.metaHint(name, year)
     if (cached) return cached
