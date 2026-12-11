@@ -556,6 +556,12 @@ function saveScores(): void {
 
 function putScore(hint: RatingHint): void {
   loadScores()[hint.key] = { ...hint, at: Date.now() }
+  if (baseIndex) {
+    const b = baseOf(hint.key)
+    const arr = baseIndex.get(b) ?? []
+    if (!arr.includes(hint.key)) arr.push(hint.key)
+    baseIndex.set(b, arr)
+  }
   saveScores()
 }
 
@@ -633,6 +639,25 @@ function blockDouban(): void {
 
 loadCool()
 
+/** 片名 → 所有已缓存的 key（采集站年份常是抓取年，同一部片会落成好几个 key） */
+let baseIndex: Map<string, string[]> | null = null
+
+function baseOf(key: string): string {
+  return key.split('#')[0]
+}
+
+function indexOf(): Map<string, string[]> {
+  if (baseIndex) return baseIndex
+  baseIndex = new Map()
+  for (const k of Object.keys(loadScores())) {
+    const b = baseOf(k)
+    const arr = baseIndex.get(b) ?? []
+    arr.push(k)
+    baseIndex.set(b, arr)
+  }
+  return baseIndex
+}
+
 /** 海报墙用：只读缓存，命中就回一个 */
 export function metaHint(name: string, year: string): RatingHint | null {
   const key = metaKey(name, year)
@@ -641,8 +666,27 @@ export function metaHint(name: string, year: string): RatingHint | null {
     const h = hintOf(meta)
     if (h) return h
   }
-  const s = loadScores()[key]
+  const scores = loadScores()
+  const s = scores[key]
   if (s && Date.now() - s.at < TTL) return { key, douban: s.douban, doubanCount: s.doubanCount, tomato: s.tomato }
+  // 同片名不同年份：采集站的年份经常是抓取年，别让缓存白存
+  const base = baseOf(key)
+  const sibs = indexOf().get(base)
+  if (sibs?.length) {
+    let best: (RatingHint & { at: number }) | null = null
+    for (const k of sibs) {
+      const c = scores[k]
+      if (!c || Date.now() - c.at >= TTL) continue
+      if (!c.douban && !c.tomato) continue
+      if (!best || (c.douban ?? 0) > (best.douban ?? 0)) best = c
+    }
+    if (best) return { key, douban: best.douban, doubanCount: best.doubanCount, tomato: best.tomato }
+    const m = load()[`${base}#`]
+    if (m && Date.now() - m.at < TTL) {
+      const h = hintOf(m)
+      if (h) return h
+    }
+  }
   return null
 }
 
