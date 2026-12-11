@@ -9,6 +9,8 @@ import type {
   LiveGroup,
   PlayPayload,
   Subscription,
+  UpdateInfo,
+  UpdateProgress,
   Vod,
   VodBundle,
   VodDetail
@@ -51,6 +53,12 @@ declare global {
         removeFavorite: (siteId: string, vodId: string) => Promise<FavoriteItem[]>
       }
       live: (refresh?: boolean) => Promise<LiveGroup[]>
+      update: {
+        check: () => Promise<UpdateInfo>
+        download: (info: UpdateInfo) => Promise<{ ok: boolean; path?: string; error?: string }>
+        install: (file: string) => Promise<{ ok: boolean; error?: string }>
+        onProgress: (fn: (p: UpdateProgress) => void) => () => void
+      }
       win: {
         min: () => Promise<void>
         max: () => Promise<void>

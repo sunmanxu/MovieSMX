@@ -1,8 +1,9 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { IPC } from '@shared/types'
-import type { AppSettings, FavoriteItem, HistoryItem } from '@shared/types'
+import type { AppSettings, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
 import { fetchDanmaku } from './danmaku'
+import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
 import * as svc from './service'
 
 function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean } {
@@ -25,6 +26,9 @@ export function registerIpc(win: BrowserWindow): void {
 
   // ---- 基础
   ipcMain.handle(IPC.info, () => svc.info())
+  ipcMain.handle(IPC.updateCheck, () => checkForUpdate())
+  ipcMain.handle(IPC.updateDownload, (_e, info: UpdateInfo) => downloadUpdate(win, info))
+  ipcMain.handle(IPC.updateInstall, (_e, file: string) => installUpdate(file))
   ipcMain.handle(IPC.settingsGet, () => svc.getSettings())
   ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<AppSettings>) => svc.setSettings(patch))
 

@@ -180,8 +180,33 @@ export interface PlayPayload {
   error?: string
 }
 
+/** 更新检查结果 */
+export interface UpdateInfo {
+  ok: boolean
+  current: string
+  latest?: string
+  hasUpdate?: boolean
+  notes?: string
+  publishedAt?: string
+  size?: number
+  assetName?: string
+  assetUrl?: string
+  error?: string
+}
+
+/** 下载进度 */
+export interface UpdateProgress {
+  downloaded: number
+  total: number
+  percent: number
+}
+
 export const IPC = {
   info: 'app:info',
+  updateCheck: 'update:check',
+  updateDownload: 'update:download',
+  updateInstall: 'update:install',
+  updateProgress: 'update:progress',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   subsList: 'subs:list',

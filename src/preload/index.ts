@@ -39,6 +39,16 @@ const api = {
     removeFavorite: (siteId: string, vodId: string) => ipcRenderer.invoke(IPC.favRemove, siteId, vodId)
   },
   live: (refresh?: boolean) => ipcRenderer.invoke(IPC.live, refresh),
+  update: {
+    check: () => ipcRenderer.invoke(IPC.updateCheck),
+    download: (info: unknown) => ipcRenderer.invoke(IPC.updateDownload, info),
+    install: (file: string) => ipcRenderer.invoke(IPC.updateInstall, file),
+    onProgress: (fn: (p: { downloaded: number; total: number; percent: number }) => void) => {
+      const handler = (_e: unknown, p: { downloaded: number; total: number; percent: number }): void => fn(p)
+      ipcRenderer.on(IPC.updateProgress, handler)
+      return () => ipcRenderer.off(IPC.updateProgress, handler)
+    }
+  },
   win: {
     min: () => ipcRenderer.invoke(IPC.winMin),
     max: () => ipcRenderer.invoke(IPC.winMax),

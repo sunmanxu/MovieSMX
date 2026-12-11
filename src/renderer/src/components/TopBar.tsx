@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore, syncAll } from '@/store'
 import { Icon } from './Icon'
+import { UpdateDialog } from './UpdateDialog'
 
 export function TopBar(): JSX.Element {
   const navigate = useNavigate()
@@ -9,7 +10,20 @@ export function TopBar(): JSX.Element {
   const info = useStore((s) => s.info)
   const syncing = useStore((s) => s.syncing)
   const [wd, setWd] = useState('')
+  const [updOpen, setUpdOpen] = useState(false)
+  const [hasNew, setHasNew] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // 启动后悄悄查一次有没有新版，有就在按钮上点个红点
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void window.api.update
+        .check()
+        .then((r) => setHasNew(Boolean(r.hasUpdate)))
+        .catch(() => setHasNew(false))
+    }, 4000)
+    return () => clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     if (location.pathname === '/search') {
@@ -72,7 +86,27 @@ export function TopBar(): JSX.Element {
         <span className="btn-label">同步</span>
       </button>
 
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={() => setUpdOpen(true)}
+        title="检查更新（从 GitHub 下载新版）"
+      >
+        <Icon name="download" size={14} />
+        <span className="btn-label">更新</span>
+        {hasNew ? <i className="upd-dot" /> : null}
+      </button>
+
       <span className="ver-tag">v{info?.version ?? '0.1.0'}</span>
+
+      {updOpen ? (
+        <UpdateDialog
+          onClose={() => {
+            setUpdOpen(false)
+            setHasNew(false)
+          }}
+        />
+      ) : null}
     </header>
   )
 }

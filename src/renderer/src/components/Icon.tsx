@@ -16,6 +16,7 @@ interface Props {
     | 'layers'
     | 'trash'
     | 'check'
+    | 'download'
     | 'folder'
     | 'plus'
     | 'chat'
@@ -139,6 +140,14 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
       return (
         <svg {...p}>
           <path d="m5 12.5 4.5 4.5L19 7" />
+        </svg>
+      )
+    case 'download':
+      return (
+        <svg {...p}>
+          <path d="M12 4v10.5" />
+          <path d="m7.5 11 4.5 4.5 4.5-4.5" />
+          <path d="M5 19.5h14" />
         </svg>
       )
     case 'folder':
