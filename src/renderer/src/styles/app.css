@@ -2167,6 +2167,33 @@ a.section-more:hover {
   word-break: break-all;
 }
 
+/* 整行竖排（长输入框用） */
+.kv-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.kv-col .kv-key {
+  flex: none;
+}
+
+.cookie-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cookie-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.cookie-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+
 /* 分段标题右边一排按钮 */
 .head-actions {
   display: flex;

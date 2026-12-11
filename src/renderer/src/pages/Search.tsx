@@ -47,7 +47,7 @@ export function Search(): JSX.Element {
   // 搜索结果里带年份，缓存过的角标一次点亮
   useEffect(() => {
     if (!items.length) return
-    void primeRatings(items.map((b) => ({ name: b.name, year: b.year ?? '' })))
+    void primeRatings(items.map((b) => ({ name: b.name, year: b.year ?? '', sub: (b as { sub?: string }).sub ?? '' })))
   }, [items])
 
   return (
@@ -86,7 +86,7 @@ export function Search(): JSX.Element {
               to={`/detail/${encodeURIComponent(first.siteId)}/${encodeURIComponent(first.vodId)}`}
             >
               <div className="result-poster">
-                <Poster src={bundle.pic} name={bundle.name} year={bundle.year} />
+                <Poster src={bundle.pic} name={bundle.name} year={bundle.year} sub={(bundle as { sub?: string }).sub} />
                 {bundle.items.length > 1 ? (
                   <span className="result-badge">{bundle.items.length} 个源</span>
                 ) : null}

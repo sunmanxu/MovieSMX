@@ -187,7 +187,7 @@ function createWindow(): void {
       if (!win || win.isDestroyed()) return
       void warmFeeds((items) => {
         meta.metaWarm(
-          items.map((v) => ({ name: v.name, year: v.year ?? '' })),
+          items.map((v) => ({ name: v.name, year: v.year ?? '', sub: v.sub ?? '' })),
           (hint) => {
             if (win && !win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
           }

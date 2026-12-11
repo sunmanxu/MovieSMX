@@ -55,6 +55,7 @@ export function buildApiUrl(api: string, params: Record<string, string | number 
 interface RawVod {
   vod_id?: number | string
   vod_name?: string
+  vod_sub?: string
   vod_pic?: string
   vod_remarks?: string
   vod_year?: string
@@ -112,6 +113,7 @@ function toVod(raw: RawVod, siteId: string, siteName: string): Vod {
     siteName,
     vodId: String(raw.vod_id ?? ''),
     name: (raw.vod_name ?? '').trim(),
+    sub: stripTags(raw.vod_sub ?? '').replace(/\s+/g, ' ').slice(0, 300),
     pic: raw.vod_pic ?? '',
     remarks: raw.vod_remarks ?? '',
     year: raw.vod_year ?? '',

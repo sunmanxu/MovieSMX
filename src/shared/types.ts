@@ -31,6 +31,8 @@ export interface Vod {
   siteName: string
   vodId: string
   name: string
+  /** 别名（采集站 vod_sub 里常有英文原名，烂番茄要靠它搜） */
+  sub?: string
   pic: string
   remarks: string
   year: string
@@ -231,6 +233,8 @@ export interface AppSettings {
   danmakuLineGap: number
   /** 弹幕滚动速度 px/s（默认 150，越大越快） */
   danmakuSpeed: number
+  /** 豆瓣登录 Cookie（可选）：豆瓣对未登录 IP 一律 403 error 004，填了才抓得到评分 */
+  doubanCookie?: string
 }
 
 export interface AppInfo {

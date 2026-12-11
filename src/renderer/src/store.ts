@@ -93,9 +93,9 @@ export async function init(): Promise<void> {
 }
 
 /** 卡片露头时喊一声：有缓存立刻回来，没有就在后台慢慢查 */
-export async function touchRating(name: string, year: string): Promise<void> {
+export async function touchRating(name: string, year: string, sub = ''): Promise<void> {
   try {
-    const hint = await window.api.meta.touch(name, year)
+    const hint = await window.api.meta.touch(name, year, sub)
     if (hint && !state.ratings[hint.key]) {
       set({ ratings: { ...state.ratings, [hint.key]: hint } })
     }
@@ -105,7 +105,7 @@ export async function touchRating(name: string, year: string): Promise<void> {
 }
 
 /** 列表页拿到片单后先来一发：缓存里有的角标一次全亮，没缓存的整页丢给主进程预热 */
-export async function primeRatings(list: { name: string; year: string }[]): Promise<void> {
+export async function primeRatings(list: { name: string; year: string; sub?: string }[]): Promise<void> {
   if (!list.length) return
   let hints: RatingHint[] = []
   try {

@@ -126,7 +126,11 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.updateDownload, (_e, info: UpdateInfo) => downloadUpdate(win, info))
   ipcMain.handle(IPC.updateInstall, (_e, file: string) => installUpdate(file))
   ipcMain.handle(IPC.settingsGet, () => svc.getSettings())
-  ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<AppSettings>) => svc.setSettings(patch))
+  ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<AppSettings>) => {
+    // 换了豆瓣 Cookie 就立刻解除风控冷却，让它马上生效
+    if (Object.prototype.hasOwnProperty.call(patch, 'doubanCookie')) meta.resetDoubanCool()
+    return svc.setSettings(patch)
+  })
 
   // ---- 订阅
   ipcMain.handle(IPC.subsList, () => svc.listSubs())
@@ -162,17 +166,17 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.metaDetail, (_e, name: string, year: string) => meta.metaDetail(name, year))
   ipcMain.handle(IPC.metaComments, (_e, name: string, year: string) => meta.cachedComments(name, year))
   ipcMain.handle(IPC.metaHints, (_e, list: { name: string; year: string }[]) => meta.metaHints(list))
-  ipcMain.handle(IPC.metaWarm, (_e, list: { name: string; year: string }[]) =>
+  ipcMain.handle(IPC.metaWarm, (_e, list: { name: string; year: string; sub?: string }[]) =>
     meta.metaWarm(list, (hint) => {
       if (!win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
     })
   )
-  ipcMain.handle(IPC.metaTouch, (_e, name: string, year: string) => {
+  ipcMain.handle(IPC.metaTouch, (_e, name: string, year: string, sub?: string) => {
     const cached = meta.metaHint(name, year)
     if (cached) return cached
     meta.metaTouch(name, year, (hint) => {
       if (!win.isDestroyed()) win.webContents.send(IPC.metaRating, hint)
-    })
+    }, sub)
     return null
   })
 

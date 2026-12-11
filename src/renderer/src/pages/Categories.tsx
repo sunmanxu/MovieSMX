@@ -110,7 +110,7 @@ export function Categories(): JSX.Element {
   // 片单到手先把已缓存的豆瓣/番茄角标一次点亮（只读内存，秒回）
   useEffect(() => {
     if (!items.length) return
-    void primeRatings(items.map((v) => ({ name: v.name, year: v.year ?? '' })))
+    void primeRatings(items.map((v) => ({ name: v.name, year: v.year ?? '', sub: v.sub ?? '' })))
   }, [items])
 
   /* 排序在本地做：评分陆续回来会自己往前挪，不用重新抓片单 */

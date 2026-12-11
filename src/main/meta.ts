@@ -62,19 +62,36 @@ function persist(): void {
   }, 1500)
 }
 
-/* ------------------------------------------------------------ 限速小队列 */
+/* ------------------------------------------------------------ 豆瓣 Cookie */
 
+let cookieCache: { v: string; at: number } | null = null
+
+/** 豆瓣对未登录 IP 一律回 403 error 004，只有带登录 Cookie 才过得去；用户可在设置里贴 */
+function doubanCookie(): string {
+  if (cookieCache && Date.now() - cookieCache.at < 30_000) return cookieCache.v
+  let v = ''
+  try {
+    const raw = readFileSync(join(dataDir(), 'settings.json'), 'utf8')
+    v = String((JSON.parse(raw) as { doubanCookie?: string }).doubanCookie ?? '').trim()
+  } catch {
+    /* 没设置文件就当没填 */
+  }
+  cookieCache = { v, at: Date.now() }
+  return v
+}
+
+/* ------------------------------------------------------------ 限速小队列 */
 let running = 0
 /** 详情页优先插队，海报角标慢慢排队，否则点开一部片要等 40 张卡查完 */
 const qHigh: (() => void)[] = []
 const qLow: (() => void)[] = []
-/** 并发 3 条、间隔 200ms：豆瓣手机版是普通 HTML 页，比 JSON 接口耐受得多 */
-const GAP_MIN = 200
-const GAP_MAX = 1400
+/** 并发 2 条、间隔 900ms：豆瓣登录墙（error 004）一冲就封，宁可慢也别把 IP 打进黑屋 */
+const GAP_MIN = 900
+const GAP_MAX = 5000
 let gap = GAP_MIN
 let lastAt = 0
 let okStreak = 0
-const MAX_PARALLEL = 3
+const MAX_PARALLEL = 2
 
 /** 被限流就把节奏放慢，连续成功再慢慢收回（自适应，不用人工盯） */
 function noteResult(ok: boolean): void {
@@ -107,13 +124,15 @@ function free(): void {
 async function getText(url: string, referer: string, mobile = false, timeout = 12000): Promise<string> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), timeout)
+  const cookie = url.includes('douban.com') ? doubanCookie() : ''
   try {
     const res = await fetch(url, {
       headers: {
         'user-agent': mobile ? UA_MOBILE : UA_PC,
         referer,
         accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8'
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        ...(cookie ? { cookie } : {})
       },
       signal: ctl.signal
     })
@@ -366,13 +385,32 @@ async function tomatoLookup(queries: string[], year: string): Promise<TomatoMeta
   return null
 }
 
-/** 只查新鲜度：中文片名基本搜不到，靠英文名碰运气 */
-async function tomatoScore(name: string, year: string): Promise<RatingHint | null> {
-  const q = name.trim()
-  if (q.length < 2) return null
-  const t = await tomatoLookup([q], year)
+/** 只查新鲜度：中文片名番茄搜不到，靠别名里的英文原名（采集站 vod_sub 里常带） */
+async function tomatoScore(name: string, year: string, sub = ''): Promise<RatingHint | null> {
+  const queries = enQueries(name, sub)
+  if (!queries.length) return null
+  const t = await tomatoLookup(queries, year)
   if (!t || !t.critics) return null
   return { key: metaKey(name, year), tomato: t.critics }
+}
+
+/** 从片名 + 别名里挑出可能被烂番茄认识的写法：带空格、有英文的优先，拼音串丢弃 */
+function enQueries(name: string, sub: string): string[] {
+  const out: string[] = []
+  const push = (raw: string): void => {
+    const t = raw.replace(/[（(][^）)]*[）)]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (t.length < 2) return
+    if (!/[A-Za-z]{2,}/.test(t)) return
+    // 纯拼音（yinghuochongzhihun 这种）番茄也认不出，别浪费请求
+    if (!/\s/.test(t) && /^[a-z]{12,}$/.test(t)) return
+    out.push(t)
+  }
+  for (const part of sub.split(/\s*[/|｜]\s*/)) push(part)
+  push(name)
+  const uniq = [...new Set(out)]
+  // 越像正式英文片名（词多、有大写开头）越靠前
+  const rank = (s: string): number => s.split(' ').length * 10 + (/^[A-Z]/.test(s) ? 5 : 0)
+  return uniq.sort((a, b) => rank(b) - rank(a)).slice(0, 3)
 }
 
 /* ------------------------------------------------------------------ 查询 */
@@ -522,7 +560,9 @@ function putScore(hint: RatingHint): void {
 }
 
 /** 只查分数，不抓详情页：一张卡一次请求 */
-async function fetchScore(name: string, year: string): Promise<RatingHint | null> {
+async function fetchScore(name: string, year: string, sub = ''): Promise<RatingHint | null> {
+  // 填了登录 Cookie 就别让风控冷却挡住——那是没登录才会被 403
+  if (doubanCookie()) doubanBlockedUntil = 0
   // 豆瓣整域被风控（error code 004）时别再一部一片去撞墙，直接走番茄兜底
   if (Date.now() >= doubanBlockedUntil) {
     try {
@@ -530,20 +570,68 @@ async function fetchScore(name: string, year: string): Promise<RatingHint | null
       // 精确同名优先，其次前缀命中；都没有就算了
       const hit =
         cands.find((c) => c.score >= 120 && c.rating > 0) ?? cands.find((c) => c.score >= 85 && c.rating > 0)
-      if (hit) return { key: metaKey(name, year), douban: hit.rating }
-      return null
+      if (hit) {
+        doubanStrikes = 0
+        return { key: metaKey(name, year), douban: hit.rating }
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // 004 / 403 是整站风控，十分钟内不再试，省下每部片十几秒的超时
-      if (/HTTP 403|004/.test(msg)) doubanBlockedUntil = Date.now() + 10 * 60_000
+      // 004 / 403 是整站风控：越撞越久，退避时间逐次翻倍并落盘，重启也不清零
+      if (/HTTP 403|004|HTTP 429/.test(msg)) blockDouban()
     }
   }
-  // 豆瓣不通时用烂番茄兜底：中文片命中率一般，有就算赚
-  return tomatoScore(name, year)
+  // 豆瓣不通时用烂番茄兜底：拿别名里的英文原名去搜，命中率比中文名高得多
+  return tomatoScore(name, year, sub)
 }
 
-/** 豆瓣风控冷却到什么时候 */
+/** 用户改了 Cookie 或想手动重试时，把豆瓣冷却清零 */
+export function resetDoubanCool(): void {
+  doubanBlockedUntil = 0
+  doubanStrikes = 0
+  cookieCache = null
+  saveCool()
+}
+
+/** 豆瓣风控冷却到什么时候（从磁盘恢复，重启不重置） */
 let doubanBlockedUntil = 0
+/** 连续被风控的次数：用来把冷却时间往上翻 */
+let doubanStrikes = 0
+
+function coolFile(): string {
+  return join(dataDir(), 'douban-cool.json')
+}
+
+function loadCool(): void {
+  try {
+    if (!existsSync(coolFile())) return
+    const j = JSON.parse(readFileSync(coolFile(), 'utf8')) as { until?: number; strikes?: number }
+    doubanBlockedUntil = Number(j.until) || 0
+    doubanStrikes = Number(j.strikes) || 0
+  } catch {
+    /* 文件坏了就当没有 */
+  }
+}
+
+function saveCool(): void {
+  try {
+    mkdirSync(dataDir(), { recursive: true })
+    writeFileSync(coolFile(), JSON.stringify({ until: doubanBlockedUntil, strikes: doubanStrikes }))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 5 分钟 → 20 分钟 → 1 小时 → 3 小时 → 6 小时封顶 */
+const COOL_STEPS = [5, 20, 60, 180, 360]
+
+function blockDouban(): void {
+  doubanStrikes = Math.min(COOL_STEPS.length, doubanStrikes + 1)
+  const minutes = COOL_STEPS[doubanStrikes - 1] ?? 360
+  doubanBlockedUntil = Date.now() + minutes * 60_000
+  saveCool()
+}
+
+loadCool()
 
 /** 海报墙用：只读缓存，命中就回一个 */
 export function metaHint(name: string, year: string): RatingHint | null {
@@ -569,25 +657,35 @@ export function metaHints(list: { name: string; year: string }[]): RatingHint[] 
   return out
 }
 
-const touched = new Set<string>()
+const touched = new Map<string, number>()
+/** 查过但没查到的，隔这么久允许再试一次（豆瓣风控解除后能自动补上，不用重启） */
+const RETRY_MS = 30 * 60_000
+
+function alreadyQueued(key: string): boolean {
+  const at = touched.get(key)
+  if (!at) return false
+  if (Date.now() - at < RETRY_MS) return true
+  touched.delete(key)
+  return false
+}
 
 /** 卡片露头时调用：没查过的排队去查，查完通过事件推回去 */
-export function metaTouch(name: string, year: string, push: (hint: RatingHint) => void): void {
+export function metaTouch(name: string, year: string, push: (hint: RatingHint) => void, sub = ''): void {
   const key = metaKey(name, year)
   const got = metaHint(name, year)
   if (got) {
     push(got)
     return
   }
-  if (touched.has(key) || inflight.has(key)) return
-  touched.add(key)
+  if (alreadyQueued(key) || inflight.has(key)) return
+  touched.set(key, Date.now())
   const full = load()[key]
   // 详情页已经查全过的，等它推
   if (full && Date.now() - full.at < TTL) return
   void (async (): Promise<RatingHint | null> => {
     await slot()
     try {
-      return await fetchScore(name, year)
+      return await fetchScore(name, year, sub)
     } finally {
       free()
     }
@@ -601,25 +699,32 @@ export function metaTouch(name: string, year: string, push: (hint: RatingHint) =
 }
 
 /**
- * 整页预热：列表一出来就把所有还没查过的片名排进低优先级队列。
+ * 整页预热：列表一出来就把还没查过的片名排进低优先级队列。
  * 用户往下滚的时候角标大多已经查好了，不用等他滚到哪查到哪。
+ * 一次最多排 WARM_MAX 部——首页一上来几十部一起轰，豆瓣会直接封 IP。
  */
-export function metaWarm(list: { name: string; year: string }[], push: (hint: RatingHint) => void): number {
+const WARM_MAX = 45
+
+export function metaWarm(
+  list: { name: string; year: string; sub?: string }[],
+  push: (hint: RatingHint) => void
+): number {
   let queued = 0
   for (const it of list) {
+    if (queued >= WARM_MAX) break
     if (!it?.name) continue
     const year = it.year ?? ''
     const key = metaKey(it.name, year)
     if (metaHint(it.name, year)) continue
-    if (touched.has(key) || inflight.has(key)) continue
+    if (alreadyQueued(key) || inflight.has(key)) continue
     const full = load()[key]
     if (full && Date.now() - full.at < TTL) continue
-    touched.add(key)
+    touched.set(key, Date.now())
     queued++
     void (async (): Promise<RatingHint | null> => {
       await slot()
       try {
-        return await fetchScore(it.name, year)
+        return await fetchScore(it.name, year, it.sub ?? '')
       } finally {
         free()
       }

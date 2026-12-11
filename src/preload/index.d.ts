@@ -54,9 +54,9 @@ declare global {
       meta: {
         detail: (name: string, year: string) => Promise<FilmMeta | null>
         comments: (name: string, year: string) => Promise<DoubanComment[]>
-        touch: (name: string, year: string) => Promise<RatingHint | null>
+        touch: (name: string, year: string, sub?: string) => Promise<RatingHint | null>
         hints: (list: { name: string; year: string }[]) => Promise<RatingHint[]>
-        warm: (list: { name: string; year: string }[]) => Promise<number>
+        warm: (list: { name: string; year: string; sub?: string }[]) => Promise<number>
         onRating: (fn: (hint: RatingHint) => void) => () => void
       }
       library: {

@@ -19,9 +19,19 @@ export function Settings(): JSX.Element {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
+  const [cookieDraft, setCookieDraft] = useState(settings.doubanCookie ?? '')
 
   const siteCount = subs.reduce((n, s) => n + s.sites.length, 0)
   const liveCount = subs.reduce((n, s) => n + s.live.length, 0)
+
+  async function saveCookie(): Promise<void> {
+    setBusy('cookie')
+    try {
+      await updateSettings({ doubanCookie: cookieDraft.trim() })
+    } finally {
+      setBusy('')
+    }
+  }
 
   async function submit(): Promise<void> {
     const value = url.trim()
@@ -180,6 +190,35 @@ export function Settings(): JSX.Element {
             <div className="kv-key">快捷键</div>
             <div className="kv-value muted">
               空格 播放/暂停 · ← → 快退/快进 · ↑ ↓ 音量 · F 全屏 · Esc 返回 · / 搜索
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <h3 className="section-title">评分</h3>
+          <span className="section-more muted">豆瓣现在对未登录访问一律返回 403，填了登录 Cookie 才抓得到分</span>
+        </div>
+        <div className="panel">
+          <div className="kv kv-col">
+            <div className="kv-key">豆瓣 Cookie</div>
+            <div className="kv-value">
+              <div className="cookie-row">
+                <input
+                  className="input"
+                  type="password"
+                  placeholder="浏览器登录豆瓣后复制整条 Cookie 粘贴进来"
+                  value={cookieDraft}
+                  onChange={(e) => setCookieDraft(e.target.value)}
+                />
+                <button type="button" className="btn btn-sm" onClick={() => void saveCookie()}>
+                  保存
+                </button>
+              </div>
+              <div className="muted cookie-note">
+                留空即为不登录。带 Cookie 的请求只发往 douban.com，不落日志、不上传。
+              </div>
             </div>
           </div>
         </div>
