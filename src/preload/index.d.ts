@@ -20,6 +20,7 @@ declare global {
   interface Window {
     api: {
       info: () => Promise<AppInfo>
+      openExternal: (url: string) => Promise<void>
       settings: {
         get: () => Promise<AppSettings>
         set: (patch: Partial<AppSettings>) => Promise<AppSettings>

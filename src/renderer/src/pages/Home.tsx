@@ -4,7 +4,6 @@ import { Poster } from '@/components/Poster'
 import { VodCard } from '@/components/VodCard'
 import { Icon } from '@/components/Icon'
 import { fmtTime, relativeTime, watchPercent } from '@/lib/format'
-import { imgCss } from '@/lib/img'
 import { loadHome, loadHomeCached, useStore } from '@/store'
 
 function Row({ children }: { children: ReactNode }): JSX.Element {
@@ -40,65 +39,11 @@ export function Home(): JSX.Element {
     void loadHomeCached().then(() => loadHome())
   }, [loaded, loading])
 
-  // 「继续观看」挑最近看过、且没看完的那一部
-  const resumeGroup = history
-    .filter((g) => {
-      const p = watchPercent(g.items[0])
-      return p !== null && p > 2 && p < 95
-    })
-    .sort((a, b) => (b.items[0]?.updatedAt ?? 0) - (a.items[0]?.updatedAt ?? 0))[0]
-  const resumeItem = resumeGroup?.items[0]
-  const rest = history.filter((g) => g.key !== resumeGroup?.key)
-  const pct = watchPercent(resumeItem)
+  // 只看小卡片这一排：记录本来就从最近看过的排起
+  const rest = history
 
   return (
     <div className="page">
-      {resumeItem ? (
-        <section className="billboard">
-          <div className="billboard-bg" style={{ backgroundImage: imgCss(resumeItem.pic || resumeGroup?.pic) }} />
-          <div className="billboard-inner">
-            <div className="billboard-copy">
-              <div className="kicker">继续观看</div>
-              <h1 className="billboard-title">{resumeGroup?.name}</h1>
-              <div className="billboard-meta">
-                <span>{resumeItem.epName || `第 ${resumeItem.epIndex + 1} 集`}</span>
-                <span className="dot">·</span>
-                <span>
-                  看到 {fmtTime(resumeItem.position)}
-                  {resumeItem.duration ? ` / ${fmtTime(resumeItem.duration)}` : ''}
-                </span>
-                <span className="dot">·</span>
-                <span>{relativeTime(resumeItem.updatedAt)}</span>
-              </div>
-              {pct !== null ? (
-                <div className="billboard-progress" title={`已看 ${Math.round(pct)}%`}>
-                  <span style={{ width: `${Math.max(2, pct)}%` }} />
-                </div>
-              ) : null}
-              <div className="billboard-actions">
-                <Link
-                  className="btn btn-primary btn-lg"
-                  to={`/play/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}/${resumeItem.lineIndex}/${resumeItem.epIndex}`}
-                >
-                  <Icon name="play" size={16} /> 继续播放
-                </Link>
-                <Link
-                  className="btn btn-lg"
-                  to={`/detail/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}`}
-                >
-                  选集与片源
-                </Link>
-              </div>
-            </div>
-            {resumeItem.pic ? (
-              <div className="billboard-poster">
-                <Poster src={resumeItem.pic} name={resumeGroup?.name ?? ''} />
-              </div>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
       {rest.length ? (
         <section className="section">
           <div className="section-head">

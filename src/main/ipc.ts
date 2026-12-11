@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, shell } from 'electron'
 import { IPC } from '@shared/types'
 import type { AppSettings, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
@@ -26,6 +26,11 @@ export function registerIpc(win: BrowserWindow): void {
 
   // ---- 基础
   ipcMain.handle(IPC.info, () => svc.info())
+  // 只放 http/https 出去，别让界面把命令行之类的东西丢给系统
+  ipcMain.handle(IPC.openExternal, (_e, url: string) => {
+    if (/^https?:\/\//i.test(url)) return shell.openExternal(url)
+    return undefined
+  })
   ipcMain.handle(IPC.updateCheck, () => checkForUpdate())
   ipcMain.handle(IPC.updateDownload, (_e, info: UpdateInfo) => downloadUpdate(win, info))
   ipcMain.handle(IPC.updateInstall, (_e, file: string) => installUpdate(file))

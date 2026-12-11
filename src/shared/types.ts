@@ -239,5 +239,6 @@ export const IPC = {
   winState: 'win:state',
   winStateChanged: 'win:state-changed',
   winCloseRequest: 'win:close-request',
-  winCloseAnswer: 'win:close-answer'
+  winCloseAnswer: 'win:close-answer',
+  openExternal: 'app:open-external'
 } as const

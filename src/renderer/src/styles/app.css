@@ -155,18 +155,40 @@ a {
   padding: 0 6px 18px;
 }
 
-.logo {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
+.logo-btn {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  background: linear-gradient(150deg, #3b82f6, #1d4ed8 72%);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
-  font-weight: 800;
-  font-size: 16px;
-  color: #fff;
+  transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+
+.logo-btn img {
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  display: block;
+  -webkit-user-drag: none;
+}
+
+.logo-btn:hover {
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+}
+
+.logo-btn:active {
+  transform: scale(0.97);
+}
+
+.logo-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .brand-name {
