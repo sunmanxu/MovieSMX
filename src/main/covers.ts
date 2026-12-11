@@ -24,6 +24,58 @@ const EXTS = ['jpg', 'png', 'webp', 'gif', 'avif', 'bmp']
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const MAX_FILES = 4000
+/** 同时下载上限：别把 Chromium 的 6 条连接全占死，否则后面所有封面一起饿死 */
+const MAX_DL = 6
+/** 单张图最多等这么久，超了就放弃（图床会把请求挂住不返回） */
+const DL_TIMEOUT = 9000
+
+let running = 0
+const waiters: (() => void)[] = []
+
+async function takeSlot(): Promise<void> {
+  if (running >= MAX_DL) await new Promise<void>((resolve) => waiters.push(resolve))
+  running++
+}
+
+function freeSlot(): void {
+  running--
+  const next = waiters.shift()
+  if (next) next()
+}
+
+/** net.fetch 的 signal 在某些图床上不生效，这里用 race 兜底，保证一定按时退出（含读 body） */
+async function fetchImage(
+  remote: string,
+  referer: string | null
+): Promise<{ buf: Buffer; type: string } | null> {
+  const ctl = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const headers: Record<string, string> = {
+    'user-agent': UA,
+    accept: 'image/avif,image/webp,image/apng,image/png,image/*,*/*;q=0.8'
+  }
+  if (referer) headers['referer'] = referer
+  const work = (async (): Promise<{ buf: Buffer; type: string } | null> => {
+    const res = await net.fetch(remote, { headers, signal: ctl.signal })
+    if (!res.ok) return null
+    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    const buf = Buffer.from(await res.arrayBuffer())
+    return buf.length ? { buf, type } : null
+  })()
+  const guard = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      ctl.abort()
+      resolve(null)
+    }, DL_TIMEOUT)
+  })
+  try {
+    return await Promise.race([work, guard])
+  } catch {
+    return null
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 let cacheRoot = ''
 function cacheDir(): string {
@@ -135,18 +187,17 @@ export function installImageCache(): void {
       /* ignore */
     }
 
-    for (const ref of tries) {
-      try {
-        const headers: Record<string, string> = {
-          'user-agent': UA,
-          accept: 'image/avif,image/webp,image/apng,image/png,image/*,*/*;q=0.8'
+    await takeSlot()
+    try {
+      for (const ref of tries) {
+        const t0 = Date.now()
+        const got = await fetchImage(remote, ref)
+        if (!got) {
+          // 超时说明图床就是慢/死，换 referer 也一样慢，直接判死省时间
+          if (Date.now() - t0 > 3000) break
+          continue
         }
-        if (ref) headers['referer'] = ref
-        const res = await net.fetch(remote, { headers, signal: AbortSignal.timeout(9000) })
-        if (!res.ok) continue
-        const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-        const buf = Buffer.from(await res.arrayBuffer())
-        if (!buf.length) continue
+        const { buf, type } = got
         const ext = MIME[type]
         if (ext) {
           try {
@@ -156,9 +207,9 @@ export function installImageCache(): void {
           }
         }
         return imageResponse(buf, type.startsWith('image/') ? type : 'image/jpeg')
-      } catch {
-        /* 换个 referer 再试 */
       }
+    } finally {
+      freeSlot()
     }
     // 所有尝试都失败：留个记号，24 小时内不再重试
     try {
