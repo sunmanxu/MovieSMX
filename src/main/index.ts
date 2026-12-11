@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, Menu, Tray, nativeImage, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/types'
@@ -8,6 +8,7 @@ import { migrateOnce, repairLocalSubs, seedPreset } from './service'
 import { JsonFile } from './store'
 
 let win: BrowserWindow | null = null
+let tray: Tray | null = null
 
 /**
  * 缓存和单实例锁都放进自己的 data\profile，
@@ -50,6 +51,37 @@ function saveBounds(): void {
     height: b.height,
     maximized: win.isMaximized()
   })
+}
+
+/** 托盘：点一下把窗口叫回来，右键能退出 */
+function showWindow(): void {
+  if (!win || win.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+function createTray(): void {
+  if (tray) return
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'tray.png')
+    : join(app.getAppPath(), 'build', 'tray.png')
+  const img = nativeImage.createFromPath(iconPath)
+  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
+  tray.setToolTip('MovieSMX')
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示 MovieSMX', click: () => showWindow() },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() }
+    ])
+  )
+  tray.on('click', () => showWindow())
+  tray.on('double-click', () => showWindow())
+  console.log('[tray] ready', iconPath)
 }
 
 function createWindow(): void {
@@ -145,6 +177,7 @@ if (!gotLock) {
     repairLocalSubs()
     seedPreset()
     createWindow()
+    createTray()
     registerIpc(win!)
     // 弹幕服务不在线就顺手拉起来，界面不用等它
     void ensureDanmakuService()

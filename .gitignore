@@ -5,3 +5,4 @@ data/
 .dev-out.log
 .dev-err.log
 *.tsbuildinfo
+*.log

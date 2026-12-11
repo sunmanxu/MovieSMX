@@ -17,6 +17,13 @@ files:
 
 asar: true
 
+# 托盘图标要能直接读到，打包时单独放一份
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/tray.png
+    to: tray.png
+
 win:
   icon: build/icon.ico
   executableName: MovieSMX

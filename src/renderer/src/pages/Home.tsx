@@ -14,16 +14,7 @@ function Row({ children }: { children: ReactNode }): JSX.Element {
   }
   return (
     <div className="row-wrap">
-      <div
-        className="row-scroll"
-        ref={ref}
-        onWheel={(e) => {
-          const el = ref.current
-          if (!el || el.scrollWidth <= el.clientWidth + 4) return
-          if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return
-          el.scrollLeft += e.deltaY
-        }}
-      >
+      <div className="row-scroll" ref={ref}>
         {children}
       </div>
       <button type="button" className="row-arrow left" aria-label="向左" onClick={() => nudge(-1)}>
@@ -54,79 +45,51 @@ export function Home(): JSX.Element {
     })
     .sort((a, b) => (b.items[0]?.updatedAt ?? 0) - (a.items[0]?.updatedAt ?? 0))[0]
   const resumeItem = resumeGroup?.items[0]
-  const featured = home[0]?.items[0]
   const rest = history.filter((g) => g.key !== resumeGroup?.key)
   const pct = watchPercent(resumeItem)
 
   return (
     <div className="page">
-      {resumeItem || featured ? (
+      {resumeItem ? (
         <section className="billboard">
-          <div
-            className="billboard-bg"
-            style={{ backgroundImage: `url(${resumeItem?.pic ?? featured?.pic ?? ''})` }}
-          />
+          <div className="billboard-bg" style={{ backgroundImage: `url(${resumeItem.pic || resumeGroup?.pic || ''})` }} />
           <div className="billboard-inner">
             <div className="billboard-copy">
-              <div className="kicker">{resumeItem ? '继续观看' : '今日推荐'}</div>
-              <h1 className="billboard-title">{resumeGroup?.name ?? featured?.name}</h1>
+              <div className="kicker">继续观看</div>
+              <h1 className="billboard-title">{resumeGroup?.name}</h1>
               <div className="billboard-meta">
-                {resumeItem ? (
-                  <>
-                    <span>{resumeItem.epName || `第 ${resumeItem.epIndex + 1} 集`}</span>
-                    <span className="dot">·</span>
-                    <span>
-                      看到 {fmtTime(resumeItem.position)}
-                      {resumeItem.duration ? ` / ${fmtTime(resumeItem.duration)}` : ''}
-                    </span>
-                    <span className="dot">·</span>
-                    <span>{relativeTime(resumeItem.updatedAt)}</span>
-                  </>
-                ) : (
-                  <>
-                    {featured?.remarks ? <span className="tag">{featured.remarks}</span> : null}
-                    <span>{featured?.siteName}</span>
-                    <span className="dot">·</span>
-                    <span>{featured?.typeName}</span>
-                  </>
-                )}
+                <span>{resumeItem.epName || `第 ${resumeItem.epIndex + 1} 集`}</span>
+                <span className="dot">·</span>
+                <span>
+                  看到 {fmtTime(resumeItem.position)}
+                  {resumeItem.duration ? ` / ${fmtTime(resumeItem.duration)}` : ''}
+                </span>
+                <span className="dot">·</span>
+                <span>{relativeTime(resumeItem.updatedAt)}</span>
               </div>
               {pct !== null ? (
                 <div className="billboard-progress" title={`已看 ${Math.round(pct)}%`}>
                   <span style={{ width: `${Math.max(2, pct)}%` }} />
                 </div>
-              ) : (
-                <p className="billboard-desc">看到一半退出不要紧，下次进来直接接着放。</p>
-              )}
+              ) : null}
               <div className="billboard-actions">
-                {resumeItem ? (
-                  <>
-                    <Link
-                      className="btn btn-primary btn-lg"
-                      to={`/play/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}/${resumeItem.lineIndex}/${resumeItem.epIndex}`}
-                    >
-                      <Icon name="play" size={16} /> 继续播放
-                    </Link>
-                    <Link
-                      className="btn btn-lg"
-                      to={`/detail/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}`}
-                    >
-                      选集与片源
-                    </Link>
-                  </>
-                ) : featured ? (
-                  <Link
-                    className="btn btn-primary btn-lg"
-                    to={`/detail/${encodeURIComponent(featured.siteId)}/${encodeURIComponent(featured.vodId)}`}
-                  >
-                    <Icon name="play" size={16} /> 看看这部
-                  </Link>
-                ) : null}
+                <Link
+                  className="btn btn-primary btn-lg"
+                  to={`/play/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}/${resumeItem.lineIndex}/${resumeItem.epIndex}`}
+                >
+                  <Icon name="play" size={16} /> 继续播放
+                </Link>
+                <Link
+                  className="btn btn-lg"
+                  to={`/detail/${encodeURIComponent(resumeItem.siteId)}/${encodeURIComponent(resumeItem.vodId)}`}
+                >
+                  选集与片源
+                </Link>
               </div>
             </div>
-            {(resumeItem?.pic ?? featured?.pic) ? (
+            {resumeItem.pic ? (
               <div className="billboard-poster">
-                <Poster src={resumeItem?.pic ?? featured?.pic} name={resumeGroup?.name ?? featured?.name ?? ''} />
+                <Poster src={resumeItem.pic} name={resumeGroup?.name ?? ''} />
               </div>
             ) : null}
           </div>
