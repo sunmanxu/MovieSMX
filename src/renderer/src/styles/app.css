@@ -1489,6 +1489,11 @@ a.section-more:hover {
   color: #fff;
 }
 
+/* 调音量时 Artplayer 会在左上角弹一条「Volume: 80」提示，这里整条关掉 */
+.art-video-player .art-notice {
+  display: none !important;
+}
+
 /*
  * 我们自己注入到控制条里的四个按钮（上一集 / 下一集 / 弹幕 / 选集）：
  * 无底色、无边框，只有图标 + 文字，跟播放键、设置键同一行同一高度。

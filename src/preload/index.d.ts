@@ -80,6 +80,8 @@ declare global {
         max: () => Promise<void>
         close: () => Promise<void>
         state: () => Promise<{ maximized: boolean; fullScreen: boolean }>
+        mini: () => Promise<boolean>
+        onMini: (fn: (mini: boolean) => void) => () => void
         answerClose: (action: 'exit' | 'tray', remember: boolean) => Promise<void>
         onCloseRequest: (fn: () => void) => () => void
         onState: (fn: (s: { maximized: boolean; fullScreen: boolean }) => void) => () => void
