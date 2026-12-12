@@ -5,18 +5,28 @@ import { Icon } from './Icon'
 
 type Phase = 'checking' | 'latest' | 'available' | 'downloading' | 'ready' | 'error'
 
-export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element {
+export function UpdateDialog({
+  onClose,
+  onResult
+}: {
+  onClose: () => void
+  /** 查完把结果回写给顶栏，免得「顶栏已是最新、弹窗说有新版」 */
+  onResult?: (r: UpdateInfo) => void
+}): JSX.Element {
   const [phase, setPhase] = useState<Phase>('checking')
   const [info, setInfo] = useState<UpdateInfo | null>(null)
   const [percent, setPercent] = useState(0)
   const [msg, setMsg] = useState('')
   const fileRef = useRef<string>('')
+  const resultRef = useRef(onResult)
+  resultRef.current = onResult
 
   async function check(): Promise<void> {
     setPhase('checking')
     setMsg('')
     const res = (await window.api.update.check()) as UpdateInfo
     setInfo(res)
+    resultRef.current?.(res)
     if (!res.ok) {
       setMsg(res.error ?? '检查失败')
       setPhase('error')

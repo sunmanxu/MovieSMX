@@ -31,11 +31,14 @@ function proxyCandidates(): string[] {
 }
 
 let proxiedSession: Electron.Session | null = null
-let proxiedOff = false
+let proxiedOffAt = 0
+/** 开机时代理可能还没起来，别一次探不通就永久放弃 */
+const PROXY_RETRY_MS = 3 * 60_000
 
 /** 找到第一个能出网的本地代理，缓存下来 */
 async function getProxySession(): Promise<Electron.Session | null> {
-  if (proxiedSession || proxiedOff) return proxiedSession
+  if (proxiedSession) return proxiedSession
+  if (proxiedOffAt && Date.now() - proxiedOffAt < PROXY_RETRY_MS) return null
   for (const rule of proxyCandidates()) {
     const sess = session.fromPartition(`moviesmx-update-${encodeURIComponent(rule)}`)
     try {
@@ -60,18 +63,33 @@ async function getProxySession(): Promise<Electron.Session | null> {
       clearTimeout(t)
     }
   }
-  proxiedOff = true
+  proxiedOffAt = Date.now()
   return null
 }
 
-/** 直连取；直连报网络错时换代理再取一次 */
+/**
+ * 直连取；直连抛错、或者虽然连通但被 GitHub 挡回来（403 限流 / 5xx），
+ * 都换代理再取一次。404 表示仓库确实没有 Release，不需要重试。
+ */
 async function fetchWithFallback(url: string, init: RequestInit): Promise<Response> {
+  let first: Response | null = null
+  let firstErr: unknown = null
   try {
-    return await net.fetch(url, init)
+    first = await net.fetch(url, init)
+    if (first.ok || first.status === 404) return first
   } catch (err) {
-    const sess = await getProxySession()
-    if (!sess) throw err
+    firstErr = err
+  }
+  const sess = await getProxySession()
+  if (!sess) {
+    if (first) return first
+    throw firstErr
+  }
+  try {
     return await sess.fetch(url, init)
+  } catch (err) {
+    if (first) return first
+    throw err
   }
 }
 
@@ -142,7 +160,16 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': UA }
     })
     if (res.status === 404) return { ok: true, current, hasUpdate: false }
-    if (!res.ok) return { ok: false, current, error: `GitHub 返回 ${res.status}` }
+    if (!res.ok) {
+      const limited = res.status === 403 || res.status === 429
+      return {
+        ok: false,
+        current,
+        error: limited
+          ? `GitHub 接口限流了（${res.status}），过几分钟再点检查更新`
+          : `GitHub 返回 ${res.status}`
+      }
+    }
     const rel = (await res.json()) as Release
     if (rel.draft || rel.prerelease) return { ok: false, current, error: '最新版本还没正式发布' }
     const latest = rel.tag_name ?? ''
