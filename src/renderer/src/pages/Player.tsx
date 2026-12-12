@@ -721,12 +721,29 @@ export function Player(): JSX.Element {
           })
         }, 12000)
       }
+      /*
+       * Artplayer 的转圈经常赖着不走：HLS 流常停在 readyState 2，
+       * 它就一直认为还在加载，画面明明已经在放了，中间还挂个圈。
+       * 播起来就在根元素上打个标记，CSS 里把那个圈压掉；暂停再放开。
+       */
+      const markPlaying = (): void => {
+        stage.querySelector('.art-video-player')?.classList.add('mx-playing')
+      }
+      const unmarkPlaying = (): void => {
+        stage.querySelector('.art-video-player')?.classList.remove('mx-playing')
+      }
+
       art.on('video:playing', () => {
         watchdogGrace = false
         stopWatchdog()
+        markPlaying()
       })
+      art.on('video:timeupdate', () => {
+        stopWatchdog()
+        markPlaying()
+      })
+      art.on('video:pause', unmarkPlaying)
       art.on('video:canplay', stopWatchdog)
-      art.on('video:timeupdate', stopWatchdog)
       armWatchdog()
     }
 

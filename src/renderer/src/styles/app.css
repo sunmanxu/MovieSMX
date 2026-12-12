@@ -1938,6 +1938,11 @@ a.section-more:hover {
   }
 }
 
+/* 已经在放了就别再挡个转圈（HLS 常停在 readyState 2，Artplayer 会一直转） */
+.art-video-player.mx-playing.art-loading-show .art-loading {
+  display: none;
+}
+
 /* ------------------------------------------------------------------ 直播 */
 
 .live-player {
