@@ -1406,33 +1406,24 @@ a.section-more:hover {
   transition: background 160ms var(--ease), color 160ms var(--ease), transform 320ms var(--ease);
 }
 
-.art-video-player .art-control .mx-dm-flag.switch {
-  background: #3a3f4a;
-  color: #c9d1e0;
+/* 关掉弹幕时角标整个不出现，只留「弹」字；开着才压一个蓝色对勾 */
+.art-video-player .art-control .mx-dm-flag:empty {
+  display: none;
 }
 
-.art-video-player .art-control .mx-dm-ic.on .mx-dm-flag.switch {
+.art-video-player .art-control .mx-dm-flag.switch {
   background: linear-gradient(180deg, #5fa0ff, #3b82f6);
   color: #fff;
 }
 
 .art-video-player .art-control .mx-dm-flag.gear {
-  background: #2a2f39;
-  color: #d3dae8;
+  background: #3a4150;
+  color: #eef3fb;
 }
 
 /* 齿轮 hover 转一下，设不设置一眼就分得清 */
 .art-video-player .art-control:hover .mx-dm-ic.gear .mx-dm-flag {
   transform: rotate(90deg);
-}
-
-/* 搜弹幕：方块里一个放大镜，和「弹」字按钮同尺寸 */
-.art-video-player .art-control .mx-dm-ic.find {
-  color: #cfd6e4;
-}
-
-.art-video-player .art-control:hover .mx-dm-ic.find {
-  color: #fff;
 }
 
 /* ------------------------------------------------------- 手动搜弹幕弹窗 */

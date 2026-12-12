@@ -106,35 +106,28 @@ function ctlIcon(icon: keyof typeof ICON_PATH): string {
   return `<span class="mx-ctl mx-ctl-ico">${svg}</span>`
 }
 
-/** 齿轮角标（设置按钮右下角）：大内环 + 短粗齿，缩到 12px 也读得出齿轮 */
+/** 齿轮角标（设置按钮右下角）：实心齿轮，缩到 11px 也读得出是齿轮 */
 const GEAR =
-  '<circle cx="12" cy="12" r="4.3" stroke-width="2.9"/><path d="M12 2.6v2.5M12 18.9v2.5M2.6 12h2.5M18.9 12h2.5M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8" stroke-width="2.7"/>'
+  'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z'
 const DM_CHECK = '<path d="m5 12.5 4.5 4.5L19 7"/>'
-const DM_CROSS = '<path d="M6 6l12 12M18 6 6 18"/>'
 
-/** 开关按钮右下角的小标记：开对勾、关斜杠 */
-function dmFlagSvg(on: boolean): string {
-  return `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">${
-    on ? DM_CHECK : DM_CROSS
-  }</svg>`
+/** 开关按钮右下角的小标记：只有开着才挂对勾，关着光板 */
+function dmFlagSvg(): string {
+  return `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">${DM_CHECK}</svg>`
 }
 
 /**
  * 弹幕按钮：圆角方框里一个「弹」字，右下角压一枚小徽章——
- * 开关挂对勾（关掉变斜杠），设置挂齿轮（hover 会转）。
+ * 开关只在开启时挂对勾，设置挂齿轮（hover 会转）。
  */
-function dmCtlHtml(kind: 'switch' | 'gear' | 'find', on: boolean): string {
-  if (kind === 'find') {
-    // 放大镜：片名打错字、匹配不到时，点它自己搜
-    return `<span class="mx-ctl"><span class="mx-dm-ic find"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.6" cy="10.6" r="6.4"/><path d="m15.4 15.4 4.2 4.2"/></svg></span></span>`
-  }
-  const mark =
+function dmCtlHtml(kind: 'switch' | 'gear', on: boolean): string {
+  const flag =
     kind === 'gear'
-      ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-linecap="round">${GEAR}</svg>`
-      : dmFlagSvg(on)
+      ? `<em class="mx-dm-flag gear"><svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="currentColor" stroke="none"><path d="${GEAR}"/></svg></em>`
+      : `<em class="mx-dm-flag switch">${on ? dmFlagSvg() : ''}</em>`
   return `<span class="mx-ctl"><span class="mx-dm-ic${on && kind === 'switch' ? ' on' : ''}${
     kind === 'gear' ? ' gear' : ''
-  }"><i>弹</i><em class="mx-dm-flag ${kind}">${mark}</em></span></span>`
+  }"><i>弹</i>${flag}</span></span>`
 }
 
 /** ctl.add 返回的是内层节点，按钮的开关态要挂在外层 .art-control 上，按名字取 */
@@ -604,10 +597,11 @@ export function Player(): JSX.Element {
     const dmHost = ctlEl('mxDm')
     dmHost?.classList.remove('mx-on', 'mx-off')
     dmHost?.classList.toggle('mx-dm-off', !dmOn)
-    const ic = ctlRef.current.mxDm?.querySelector('.mx-dm-ic')
-    ic?.classList.toggle('on', dmOn)
-    const flag = ctlRef.current.mxDm?.querySelector('.mx-dm-flag')
-    if (flag) flag.innerHTML = dmFlagSvg(dmOn)
+    // 角标直接按 DOM 取：Artplayer 有时会重建控制条，ref 上那个节点会是旧的
+    const dmIc = dmHost?.querySelector<HTMLElement>('.mx-dm-ic')
+    dmIc?.classList.toggle('on', dmOn)
+    const flag = dmIc?.querySelector<HTMLElement>('.mx-dm-flag')
+    if (flag) flag.innerHTML = dmOn ? dmFlagSvg() : ''
   }, [art, prev, next, dmOn, drawer, miniOn])
 
   /* 接着上次的进度播：历史是异步来的，等它到了再 seek */
@@ -753,21 +747,6 @@ export function Player(): JSX.Element {
       mountCtl('mxDmSet', 11, 'right', dmCtlHtml('gear', false), '弹幕设置', () => {
         setDmPanel((v) => !v)
       })
-      mountCtl(
-        'mxDmFind',
-        12,
-        'right',
-        dmCtlHtml('find', false),
-        '搜弹幕：片名对不上时自己搜',
-        () => {
-          setFindKw((v) => v || detail?.name || '')
-          setFindErr('')
-          setFindHits([])
-          setDmPanel(false)
-          setDrawer(false)
-          setDmFind(true)
-        }
-      )
       mountCtl('mxMini', 40, 'right', ctlHtml('windowMini', '小窗'), '小窗模式：缩小并置顶', () => {
         // 直接在元素上刷高亮，别绕一圈等 effect
         const next = !miniState.current
