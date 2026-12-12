@@ -255,8 +255,14 @@ export function Player(): JSX.Element {
     }
     const hide = (): void => {
       const v = document.querySelector('video')
-      // 手还在按钮上、或者正暂停着，就先不收
-      if ((v && v.paused) || overUi()) {
+      // 暂停着就先不收，让人看得见进度
+      if (v && v.paused) {
+        timer = window.setTimeout(hide, 800)
+        return
+      }
+      // 小窗那么点地方，鼠标本来就常年压在控制条和顶栏上，
+      // 再按「手在控件上就不收」判断就永远收不掉了，所以小窗里只认计时
+      if (!miniState.current && overUi()) {
         timer = window.setTimeout(hide, 800)
         return
       }

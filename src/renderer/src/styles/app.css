@@ -1305,6 +1305,25 @@ a.section-more:hover {
   transition: opacity 200ms var(--ease) !important;
 }
 
+/*
+ * Artplayer 收起时还会把控制条和进度条往下推 52px（translateY），
+ * 于是底部是「滑下去」，顶栏只是「淡掉」，两边观感对不上。
+ * 这里把位移去掉，上下统一成单纯淡入淡出，同一帧起同一帧完。
+ */
+.art-video-player .art-bottom .art-controls,
+.art-video-player .art-bottom .art-progress {
+  transform: none !important;
+  transition: none !important;
+}
+
+/*
+ * 反过来也一样：只要不是 idle，底部就得亮着。
+ * 不然 Artplayer 自己那套 3 秒计时会在中间插一脚，出现「顶栏已经亮了、底部还暗着」。
+ */
+body:not(.mx-idle) .art-video-player .art-bottom {
+  opacity: 1 !important;
+}
+
 /* Artplayer 皮肤：底部一层淡渐变，进度条细圆角，图标别太小 */
 .art-video-player .art-bottom {
   padding: 0 16px 8px;
