@@ -31,6 +31,10 @@ const api = {
     ipcRenderer.invoke(IPC.others, siteId, vodId, name),
   danmaku: (name: string, epLabel: string, epIndex: number) =>
     ipcRenderer.invoke(IPC.danmaku, name, epLabel, epIndex),
+  danmakuSearch: (keyword: string) => ipcRenderer.invoke(IPC.danmakuSearch, keyword),
+  danmakuPick: (animeId: number, name: string, animeTitle: string, epLabel: string, epIndex: number) =>
+    ipcRenderer.invoke(IPC.danmakuPick, animeId, name, animeTitle, epLabel, epIndex),
+  danmakuForget: (name: string) => ipcRenderer.invoke(IPC.danmakuForget, name),
   resolve: (url: string, referer?: string) => ipcRenderer.invoke(IPC.resolve, url, referer),
   ip: {
     feed: (owner: 'marvel' | 'dc', force?: boolean) => ipcRenderer.invoke(IPC.ipFeed, owner, force)

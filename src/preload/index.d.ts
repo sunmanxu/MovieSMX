@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   AppSettings,
+  DanmakuHit,
   DanmakuResult,
   DoubanComment,
   DoubanInterestPage,
@@ -58,6 +59,15 @@ declare global {
       play: (siteId: string, vodId: string) => Promise<PlayPayload>
       others: (siteId: string, vodId: string, name: string) => Promise<Vod[]>
       danmaku: (name: string, epLabel: string, epIndex: number) => Promise<DanmakuResult>
+      danmakuSearch: (keyword: string) => Promise<DanmakuHit[]>
+      danmakuPick: (
+        animeId: number,
+        name: string,
+        animeTitle: string,
+        epLabel: string,
+        epIndex: number
+      ) => Promise<DanmakuResult>
+      danmakuForget: (name: string) => Promise<boolean>
       resolve: (
         url: string,
         referer?: string

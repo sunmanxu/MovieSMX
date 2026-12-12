@@ -284,8 +284,14 @@ if (!gotLock) {
     createWindow()
     createTray()
     registerIpc(win!)
-    // 弹幕服务不在线就顺手拉起来，界面不用等它
-    void ensureDanmakuService()
+    // 弹幕服务不在线就顺手拉起来，界面不用等它；
+    // 刚开机那一下没起来（解压、杀毒扫描都会拖）就隔一会儿再拉，最多补 3 次
+    const warmDanmaku = (tries = 0): void => {
+      void ensureDanmakuService().then((ok) => {
+        if (!ok && tries < 3) setTimeout(() => warmDanmaku(tries + 1), 20_000)
+      })
+    }
+    warmDanmaku()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })

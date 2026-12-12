@@ -216,7 +216,20 @@ export interface DanmakuResult {
   comments: DanmakuItem[]
   episodeTitle?: string
   animeTitle?: string
+  /** 有值说明这条是用户自己手动指定的条目，可以在弹窗里撤销 */
+  picked?: string
   error?: string
+}
+
+/** 手动搜弹幕时列出来的一个候选条目 */
+export interface DanmakuHit {
+  animeId: number
+  animeTitle: string
+  /** 电影 / 电视剧 / 动漫… */
+  typeDescription?: string
+  episodeCount?: number
+  /** tencent / youku / bilibili… */
+  source?: string
 }
 
 /** 豆瓣「看过 / 想看」里的一条 */
@@ -343,6 +356,9 @@ export const IPC = {
   play: 'play:payload',
   others: 'play:others',
   danmaku: 'danmaku:get',
+  danmakuSearch: 'danmaku:search',
+  danmakuPick: 'danmaku:pick',
+  danmakuForget: 'danmaku:forget',
   resolve: 'play:resolve',
   historyList: 'library:history',
   historyRecord: 'library:record',

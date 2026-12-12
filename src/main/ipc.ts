@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain, screen, shell } from 'electron'
 import { IPC } from '@shared/types'
 import type { AppSettings, CatKey, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
-import { fetchDanmaku } from './danmaku'
+import { fetchDanmaku, fetchDanmakuFrom, forgetPick, searchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
 import { doubanLogin } from './douban-login'
 import { doubanInterests, resetDoubanUserCache } from './douban-user'
@@ -177,6 +177,14 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.danmaku, (_e, name: string, epLabel: string, epIndex: number) =>
     fetchDanmaku(name, epLabel, epIndex)
   )
+  // 片名对不上时，让用户自己搜一次、挑一个条目
+  ipcMain.handle(IPC.danmakuSearch, (_e, keyword: string) => searchDanmaku(keyword))
+  ipcMain.handle(
+    IPC.danmakuPick,
+    (_e, animeId: number, name: string, animeTitle: string, epLabel: string, epIndex: number) =>
+      fetchDanmakuFrom(animeId, epLabel, epIndex, { name, animeTitle })
+  )
+  ipcMain.handle(IPC.danmakuForget, (_e, name: string) => forgetPick(name))
   ipcMain.handle(IPC.resolve, async (_e, url: string, referer?: string) => {
     const r = await resolvePlayUrl(url, referer)
     return { ok: r.ok, url: r.url, direct: r.direct, error: r.error, parseName: '页面解析' }

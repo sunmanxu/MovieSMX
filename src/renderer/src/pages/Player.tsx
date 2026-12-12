@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import Artplayer from 'artplayer'
 import Hls from 'hls.js'
-import type { DanmakuResult, PlayPayload, Vod } from '@shared/types'
+import type { DanmakuHit, DanmakuResult, PlayPayload, Vod } from '@shared/types'
 import { Icon } from '@/components/Icon'
 import { Danmaku } from '@/components/Danmaku'
 import { fmtTime, lineLabel } from '@/lib/format'
@@ -123,7 +123,11 @@ function dmFlagSvg(on: boolean): string {
  * 弹幕按钮：圆角方框里一个「弹」字，右下角压一枚小徽章——
  * 开关挂对勾（关掉变斜杠），设置挂齿轮（hover 会转）。
  */
-function dmCtlHtml(kind: 'switch' | 'gear', on: boolean): string {
+function dmCtlHtml(kind: 'switch' | 'gear' | 'find', on: boolean): string {
+  if (kind === 'find') {
+    // 放大镜：片名打错字、匹配不到时，点它自己搜
+    return `<span class="mx-ctl"><span class="mx-dm-ic find"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.6" cy="10.6" r="6.4"/><path d="m15.4 15.4 4.2 4.2"/></svg></span></span>`
+  }
   const mark =
     kind === 'gear'
       ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-linecap="round">${GEAR}</svg>`
@@ -200,6 +204,12 @@ export function Player(): JSX.Element {
   const [tab, setTab] = useState<'ep' | 'src'>('ep')
   const [dmPanel, setDmPanel] = useState(false)
   const [dmTab, setDmTab] = useState<'look' | 'play'>('look')
+  /** 片名对不上时的手动搜索弹窗 */
+  const [dmFind, setDmFind] = useState(false)
+  const [findKw, setFindKw] = useState('')
+  const [findHits, setFindHits] = useState<DanmakuHit[] | null>(null)
+  const [findBusy, setFindBusy] = useState(false)
+  const [findErr, setFindErr] = useState('')
   const [miniOn, setMiniOn] = useState(false)
   /** 画面出第一帧之前一直盖着「正在加载此片源」，别对着黑屏发呆 */
   const [started, setStarted] = useState(false)
@@ -422,28 +432,54 @@ export function Player(): JSX.Element {
     const epLabel = episode?.name
     if (!name || !epLabel) return
     let alive = true
+    let timer = 0
+    let tries = 0
     setDm(null)
-    window.api
-      .danmaku(name, epLabel, epIndex)
-      .then((r) => {
-        if (!alive) return
-        setDm(r)
-        // 开着弹幕却啥也没拿到时给一句人话，别让人以为是软件坏了
-        if (!r.ok && dmOn) {
-          setHint(`没取到弹幕：${r.error ?? '弹幕库里没这部'}`)
-          window.setTimeout(() => setHint(''), 5000)
-        }
-      })
-      .catch((e: Error) => {
-        if (!alive) return
-        setDm({ ok: false, count: 0, comments: [], error: e.message || '弹幕服务没响应' })
-        if (dmOn) {
-          setHint(`没取到弹幕：${e.message || '弹幕服务没响应'}`)
-          window.setTimeout(() => setHint(''), 5000)
-        }
-      })
+
+    /**
+     * 刚开软件那一会儿弹幕服务还在起，第一次请求经常落空；
+     * 落空就退几秒重来，最多 3 轮，别让新装机的人一进来就以为没弹幕。
+     */
+    const pull = (): void => {
+      window.api
+        .danmaku(name, epLabel, epIndex)
+        .then((r) => {
+          if (!alive) return
+          if (r.ok) {
+            setDm(r)
+            return
+          }
+          if (tries < 3) {
+            tries += 1
+            timer = window.setTimeout(pull, 3000 * tries)
+            return
+          }
+          setDm(r)
+          // 开着弹幕却啥也没拿到时给一句人话，别让人以为是软件坏了
+          if (dmOn) {
+            setHint(`没取到弹幕：${r.error ?? '弹幕库里没这部'}`)
+            window.setTimeout(() => setHint(''), 5000)
+          }
+        })
+        .catch((e: Error) => {
+          if (!alive) return
+          if (tries < 3) {
+            tries += 1
+            timer = window.setTimeout(pull, 3000 * tries)
+            return
+          }
+          setDm({ ok: false, count: 0, comments: [], error: e.message || '弹幕服务没响应' })
+          if (dmOn) {
+            setHint(`没取到弹幕：${e.message || '弹幕服务没响应'}`)
+            window.setTimeout(() => setHint(''), 5000)
+          }
+        })
+    }
+
+    pull()
     return () => {
       alive = false
+      window.clearTimeout(timer)
     }
     // dmOn 只是给提示用的，不参与请求，别因为开关弹幕就重新拉一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -717,6 +753,21 @@ export function Player(): JSX.Element {
       mountCtl('mxDmSet', 11, 'right', dmCtlHtml('gear', false), '弹幕设置', () => {
         setDmPanel((v) => !v)
       })
+      mountCtl(
+        'mxDmFind',
+        12,
+        'right',
+        dmCtlHtml('find', false),
+        '搜弹幕：片名对不上时自己搜',
+        () => {
+          setFindKw((v) => v || detail?.name || '')
+          setFindErr('')
+          setFindHits([])
+          setDmPanel(false)
+          setDrawer(false)
+          setDmFind(true)
+        }
+      )
       mountCtl('mxMini', 40, 'right', ctlHtml('windowMini', '小窗'), '小窗模式：缩小并置顶', () => {
         // 直接在元素上刷高亮，别绕一圈等 effect
         const next = !miniState.current
@@ -878,6 +929,72 @@ export function Player(): JSX.Element {
     .filter(Boolean)
     .join(' · ')
 
+  /* 手动搜弹幕：先按名字搜候选，用户挑一个就直接用它的弹幕，并把选择记住 */
+  const doFind = useCallback(async (): Promise<void> => {
+    const kw = findKw.trim()
+    if (!kw) return
+    setFindBusy(true)
+    setFindErr('')
+    setFindHits(null)
+    try {
+      setFindHits(await window.api.danmakuSearch(kw))
+    } catch (e) {
+      setFindErr(`搜索失败：${(e as Error).message}`)
+    } finally {
+      setFindBusy(false)
+    }
+  }, [findKw])
+
+  const doPick = useCallback(
+    async (hit: DanmakuHit): Promise<void> => {
+      setFindBusy(true)
+      setFindErr('')
+      try {
+        const r = await window.api.danmakuPick(
+          hit.animeId,
+          detail?.name ?? '',
+          hit.animeTitle,
+          episode?.name ?? '正片',
+          epIndex
+        )
+        if (r.ok) {
+          setDm(r)
+          setDmFind(false)
+          setHint(`已换成「${hit.animeTitle}」的弹幕，共 ${r.count} 条，以后这部片自动用它`)
+          window.setTimeout(() => setHint(''), 4500)
+        } else {
+          setFindErr(r.error ?? '这个条目没取到弹幕')
+        }
+      } catch (e) {
+        setFindErr(`取弹幕失败：${(e as Error).message}`)
+      } finally {
+        setFindBusy(false)
+      }
+    },
+    [detail?.name, episode?.name, epIndex]
+  )
+
+  /* 撤销手动指定，回到按片名自动匹配 */
+  const doForget = useCallback(async (): Promise<void> => {
+    const name = detail?.name ?? ''
+    if (!name) return
+    setFindBusy(true)
+    try {
+      await window.api.danmakuForget(name)
+      const r = await window.api.danmaku(name, episode?.name ?? '正片', epIndex)
+      if (r.ok) {
+        setDm(r)
+        setHint(`已恢复自动匹配，当前 ${r.count} 条弹幕`)
+      } else {
+        // 自动匹配这步没结果就别把屏幕上现有的弹幕一起清掉，看着像点坏了
+        setHint('已恢复自动匹配，但这部片没匹配到弹幕')
+      }
+      window.setTimeout(() => setHint(''), 4000)
+    } finally {
+      setFindBusy(false)
+    }
+  }, [detail?.name, episode?.name, epIndex])
+
   return (
     <div className="player-page">
       <div className="player-stage" ref={stageRef} />
@@ -934,6 +1051,88 @@ export function Player(): JSX.Element {
           <span className="pt-sub">{episode?.name ?? ''}</span>
         </div>
       </div>
+
+      {dmFind ? (
+        <div
+          className="dms-mask"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDmFind(false)
+          }}
+        >
+          <div className="dms-panel" role="dialog" aria-label="手动搜索弹幕">
+            <div className="dms-head">
+              <span>手动找弹幕</span>
+              <button type="button" className="dms-x" onClick={() => setDmFind(false)} title="关闭">
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+            <div className="dms-body">
+              <div className="dms-tip">片名打错字、或者弹幕库里叫法不一样时，填个准确名字再搜一次。</div>
+              <div className="dms-row">
+                <input
+                  className="dms-input"
+                  value={findKw}
+                  placeholder="片名，比如 超人：钢铁之躯"
+                  onChange={(e) => setFindKw(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void doFind()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm dms-go"
+                  disabled={findBusy || !findKw.trim()}
+                  onClick={() => void doFind()}
+                >
+                  {findBusy ? '搜索中…' : '搜索'}
+                </button>
+              </div>
+              <div className="dms-ep">
+                正在看：{detail?.name ?? ''}
+                {episode?.name ? ` · ${episode.name}` : ''}
+              </div>
+              {dm?.picked ? (
+                <div className="dms-picked">
+                  <span>当前手动指定：{dm.picked}</span>
+                  <button
+                    type="button"
+                    className="dms-clear"
+                    disabled={findBusy}
+                    onClick={() => void doForget()}
+                  >
+                    恢复自动匹配
+                  </button>
+                </div>
+              ) : null}
+              {findErr ? <div className="dms-err">{findErr}</div> : null}
+              {findHits ? (
+                findHits.length ? (
+                  <div className="dms-list">
+                    {findHits.map((h) => (
+                      <button
+                        type="button"
+                        key={h.animeId}
+                        className="dms-item"
+                        disabled={findBusy}
+                        onClick={() => void doPick(h)}
+                      >
+                        <span className="dms-item-name">{h.animeTitle}</span>
+                        <span className="dms-item-sub">
+                          {[h.typeDescription, h.episodeCount ? `${h.episodeCount} 集` : '', h.source]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="dms-empty">没搜到，换个写法再试（比如去掉副标题、只留主名）</div>
+                )
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {dmPanel ? (
         <div className="dmx-panel" role="dialog" aria-label="弹幕设置">
@@ -1044,6 +1243,20 @@ export function Player(): JSX.Element {
               <div className="dmx-note">
                 {dm ? (dm.ok ? `本集共 ${dm.count} 条弹幕` : dm.error || '这一集没找到弹幕') : '弹幕加载中…'}
               </div>
+              <button
+                type="button"
+                className="dmx-find"
+                onClick={() => {
+                  setFindKw((v) => v || detail?.name || '')
+                  setFindErr('')
+                  setFindHits([])
+                  setDmPanel(false)
+                  setDmFind(true)
+                }}
+              >
+                <Icon name="search" size={13} />
+                片名对不上？手动搜一次弹幕
+              </button>
             </>
           )}
         </div>
