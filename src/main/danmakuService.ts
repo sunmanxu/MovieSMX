@@ -4,7 +4,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const BASE = process.env['SMX_DANMAKU_BASE'] ?? 'http://127.0.0.1:9321'
@@ -37,7 +37,10 @@ async function alive(timeout = 1200): Promise<boolean> {
       signal: ctl.signal,
       headers: { Accept: 'application/json' }
     })
-    return res.ok
+    if (!res.ok) return false
+    // 光看 200 不够：9321 可能被别的软件占了，那种「在线」是假的
+    const body = (await res.json().catch(() => null)) as { success?: unknown } | null
+    return Boolean(body && typeof body === 'object' && 'success' in body)
   } catch {
     return false
   } finally {
@@ -46,16 +49,25 @@ async function alive(timeout = 1200): Promise<boolean> {
 }
 
 let starting: Promise<boolean> | null = null
+/** 起失败后歇一会儿再试：别让每次点播放都白等 20 秒 */
+let lastFailAt = 0
 
 /** 保证弹幕服务在线；返回是否可用。失败静默，界面自己显示「无弹幕」。 */
 export function ensureDanmakuService(): Promise<boolean> {
   if (starting) return starting
+  if (Date.now() - lastFailAt < 15_000) return Promise.resolve(false)
   starting = (async () => {
     if (await alive()) return true
     for (const dir of serviceDirs()) {
       const exe = nodeExe(dir)
       const entry = join(dir, 'danmu-api', 'danmu_api', 'server.js')
       if (!existsSync(entry)) continue
+      // 服务开着文件缓存（LOCAL_CACHE_ENABLED=true），目录不预先建好会一直报写盘失败
+      try {
+        mkdirSync(join(dir, 'danmu-api', '.cache'), { recursive: true })
+      } catch {
+        /* 没权限就算了，缓存降级成纯内存 */
+      }
       // 没带 node 运行时（安装包内置的那种）就用 App 自己的 Electron 当 node 跑
       const useSelf = !exe
       try {
@@ -81,5 +93,16 @@ export function ensureDanmakuService(): Promise<boolean> {
     }
     return false
   })()
+  // 跑完就放掉，下次点播放还能再试一次（失败的那次由 lastFailAt 节流兜住）
+  void starting
+    .then((ok) => {
+      if (!ok) lastFailAt = Date.now()
+    })
+    .catch(() => {
+      lastFailAt = Date.now()
+    })
+    .finally(() => {
+      starting = null
+    })
   return starting
 }
