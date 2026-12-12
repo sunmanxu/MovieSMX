@@ -4,6 +4,7 @@ import type { AppSettings, CatKey, FavoriteItem, HistoryItem, UpdateInfo } from 
 import { resolvePlayUrl } from './resolve'
 import { fetchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
+import { doubanLogin } from './douban-login'
 import * as meta from './meta'
 import * as svc from './service'
 import * as ipfeed from './ipfeed'
@@ -131,6 +132,15 @@ export function registerIpc(win: BrowserWindow): void {
     // 换了豆瓣 Cookie 就立刻解除风控冷却，让它马上生效
     if (Object.prototype.hasOwnProperty.call(patch, 'doubanCookie')) meta.resetDoubanCool()
     return svc.setSettings(patch)
+  })
+  // 一键登录豆瓣：登录窗口里登完，自动把 cookie 存进设置
+  ipcMain.handle(IPC.doubanLogin, async () => {
+    const r = await doubanLogin(win)
+    if (r.ok && r.cookie) {
+      svc.setSettings({ doubanCookie: r.cookie })
+      meta.resetDoubanCool()
+    }
+    return r
   })
 
   // ---- 订阅

@@ -339,5 +339,6 @@ export const IPC = {
   winMini: 'win:mini',
   winMiniChanged: 'win:mini-changed',
   winPin: 'win:pin',
+  doubanLogin: 'douban:login',
   openExternal: 'app:open-external'
 } as const

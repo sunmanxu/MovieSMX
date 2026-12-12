@@ -6,6 +6,7 @@ interface Props {
     | 'settings'
     | 'search'
     | 'play'
+    | 'continue'
     | 'refresh'
     | 'left'
     | 'right'
@@ -22,10 +23,12 @@ interface Props {
     | 'plus'
     | 'chat'
     | 'power'
+    | 'list'
+    | 'grid'
   size?: number
 }
 
-/** 统一 1.6 描边的线性图标，24 网格，跟文字基线对齐 */
+/** 统一 1.75 描边的线性图标，24 网格：几何、圆角、少细节，跟侧栏字重配得上 */
 export function Icon({ name, size = 16 }: Props): JSX.Element {
   const p = {
     width: size,
@@ -33,7 +36,7 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 1.7,
+    strokeWidth: 1.75,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     'aria-hidden': true
@@ -42,29 +45,53 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
     case 'home':
       return (
         <svg {...p}>
-          <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" />
+          <path d="M4 10.4 12 4l8 6.4v9a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 19.4z" />
+          <path d="M9.4 21v-6.2h5.2V21" />
+        </svg>
+      )
+    case 'continue':
+      return (
+        <svg {...p}>
+          <circle cx="12" cy="12" r="8.6" />
+          <path d="M10.3 9 15 12l-4.7 3z" />
         </svg>
       )
     case 'live':
       return (
         <svg {...p}>
-          <rect x="3" y="5" width="18" height="13" rx="2.5" />
-          <path d="M8 21h8M12 18v3M10 9l4.5 2.5L10 14z" />
+          <rect x="3.2" y="6.8" width="17.6" height="12.8" rx="3" />
+          <path d="M8.4 3.4 12 6l3.6-2.6" />
+          <circle cx="12" cy="13.2" r="2.3" />
         </svg>
       )
     case 'star':
       return (
         <svg {...p}>
-          <path d="m12 4 2.4 5 5.6.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.6-.8z" />
+          <path d="M12 3.7l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z" />
         </svg>
       )
     case 'settings':
       return (
         <svg {...p}>
-          <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h10M18 17h2" />
-          <circle cx="16" cy="7" r="2" />
-          <circle cx="10" cy="12" r="2" />
-          <circle cx="16" cy="17" r="2" />
+          <path d="M3.6 7.4h8.2M17.4 7.4h3" />
+          <path d="M3.6 16.6h3M12.2 16.6h8.2" />
+          <circle cx="14.6" cy="7.4" r="2.5" />
+          <circle cx="9.4" cy="16.6" r="2.5" />
+        </svg>
+      )
+    case 'list':
+      return (
+        <svg {...p}>
+          <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+        </svg>
+      )
+    case 'grid':
+      return (
+        <svg {...p}>
+          <rect x="4" y="4" width="7" height="7" rx="1.8" />
+          <rect x="13" y="4" width="7" height="7" rx="1.8" />
+          <rect x="4" y="13" width="7" height="7" rx="1.8" />
+          <rect x="13" y="13" width="7" height="7" rx="1.8" />
         </svg>
       )
     case 'search':
@@ -125,11 +152,14 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
         </svg>
       )
     case 'pin':
+      // 斜着的图钉（参考实物轮廓：圆角帽 + 收腰的钉身 + 长针），比竖版更有辨识度
       return (
         <svg {...p}>
-          <path d="M10 3.5h4l1.7 6.2H8.3z" />
-          <path d="M4.5 9.7h15" />
-          <path d="M12 9.7V20.5" />
+          <g transform="rotate(38 12 12)">
+            <rect x="8.6" y="2.9" width="6.8" height="3.4" rx="1.7" />
+            <path d="M9.6 6.3h4.8l1.2 4.7H8.4z" />
+            <path d="M12 11v9.6" />
+          </g>
         </svg>
       )
     case 'layers':

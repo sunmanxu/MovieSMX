@@ -35,6 +35,8 @@ const api = {
   ip: {
     feed: (owner: 'marvel' | 'dc', force?: boolean) => ipcRenderer.invoke(IPC.ipFeed, owner, force)
   },
+  /** 一键登录豆瓣，登录完自动把 cookie 存好 */
+  doubanLogin: () => ipcRenderer.invoke(IPC.doubanLogin),
   meta: {
     detail: (name: string, year: string) => ipcRenderer.invoke(IPC.metaDetail, name, year),
     comments: (name: string, year: string) => ipcRenderer.invoke(IPC.metaComments, name, year),

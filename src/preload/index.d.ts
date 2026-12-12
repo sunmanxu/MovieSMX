@@ -30,6 +30,8 @@ declare global {
         get: () => Promise<AppSettings>
         set: (patch: Partial<AppSettings>) => Promise<AppSettings>
       }
+      /** 开豆瓣登录窗口，登录完自动保存 cookie */
+      doubanLogin: () => Promise<{ ok: boolean; cookie?: string; error?: string }>
       subs: {
         list: () => Promise<Subscription[]>
         add: (url: string, name?: string) => Promise<Subscription>

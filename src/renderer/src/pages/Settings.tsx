@@ -20,9 +20,33 @@ export function Settings(): JSX.Element {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
   const [cookieDraft, setCookieDraft] = useState(settings.doubanCookie ?? '')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginNote, setLoginNote] = useState('')
+  const hasCookie = Boolean((settings.doubanCookie ?? '').trim())
 
   const siteCount = subs.reduce((n, s) => n + s.sites.length, 0)
   const liveCount = subs.reduce((n, s) => n + s.live.length, 0)
+
+  /** 一键登录：弹豆瓣登录窗口，登录成功后主进程会把 Cookie 存好 */
+  async function loginDouban(): Promise<void> {
+    setLoginBusy(true)
+    setLoginNote('')
+    try {
+      const r = await window.api.doubanLogin()
+      if (r.ok) {
+        setLoginNote('登录成功，Cookie 已保存。评分会在后台慢慢补上，回首页等一会儿就能看到豆瓣分。')
+        // 让设置里的 cookie 显示跟上，同时清掉冷却
+        await updateSettings({ doubanCookie: r.cookie ?? '' })
+        setCookieDraft(r.cookie ?? '')
+      } else {
+        setLoginNote(r.error || '没有登录成功，可以再试一次')
+      }
+    } catch (err) {
+      setLoginNote(`出错了：${(err as Error).message}`)
+    } finally {
+      setLoginBusy(false)
+    }
+  }
 
   async function saveCookie(): Promise<void> {
     setBusy('cookie')
@@ -198,29 +222,66 @@ export function Settings(): JSX.Element {
       <section className="section">
         <div className="section-head">
           <h3 className="section-title">评分</h3>
-          <span className="section-more muted">豆瓣现在对未登录访问一律返回 403，填了登录 Cookie 才抓得到分</span>
+          <span className="section-more muted">豆瓣对未登录访问一律 403，登录一次就能抓到分</span>
         </div>
+
         <div className="panel">
-          <div className="kv kv-col">
-            <div className="kv-key">豆瓣 Cookie</div>
-            <div className="kv-value">
-              <div className="cookie-row">
-                <input
-                  className="input"
-                  type="password"
-                  placeholder="浏览器登录豆瓣后复制整条 Cookie 粘贴进来"
-                  value={cookieDraft}
-                  onChange={(e) => setCookieDraft(e.target.value)}
-                />
-                <button type="button" className="btn btn-sm" onClick={() => void saveCookie()}>
-                  保存
-                </button>
+          {/* 一键登录：最省事的路径，点一下在里面登，登完自动关 */}
+          <div className="db-login">
+            <div className="db-login-text">
+              <div className="db-login-title">
+                {hasCookie ? '已登录豆瓣' : '一键登录豆瓣'}
+                {hasCookie ? (
+                  <span className="db-dot" title="Cookie 已保存" />
+                ) : null}
               </div>
-              <div className="muted cookie-note">
-                留空即为不登录。带 Cookie 的请求只发往 douban.com，不落日志、不上传。
+              <div className="db-login-sub">
+                {hasCookie
+                  ? '评分会自动补上；登录态过期了就再点一次右边的按钮'
+                  : '点下面的按钮会弹出豆瓣登录页，扫码或输账号密码都行，登录成功窗口自动关掉，Cookie 自动存好 —— 不用你复制任何东西'}
               </div>
             </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={loginBusy}
+              onClick={() => void loginDouban()}
+            >
+              {loginBusy ? (
+                <>
+                  <span className="spin" /> 等待登录…
+                </>
+              ) : hasCookie ? (
+                '重新登录'
+              ) : (
+                '登录豆瓣'
+              )}
+            </button>
           </div>
+          {loginNote ? <div className="db-login-note">{loginNote}</div> : null}
+
+          <details className="db-manual">
+            <summary>不想登录？也可以手动粘贴 Cookie</summary>
+            <div className="kv kv-col">
+              <div className="kv-value">
+                <div className="cookie-row">
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="浏览器登录豆瓣后复制整条 Cookie 粘贴进来"
+                    value={cookieDraft}
+                    onChange={(e) => setCookieDraft(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-sm" onClick={() => void saveCookie()}>
+                    保存
+                  </button>
+                </div>
+                <div className="muted cookie-note">
+                  留空即为不登录。带 Cookie 的请求只发往 douban.com，只存本地，不落日志、不上传。
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 

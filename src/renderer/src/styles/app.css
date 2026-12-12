@@ -2205,6 +2205,101 @@ a.section-more:hover {
   font-size: 11.5px;
 }
 
+/* ------------------------------------------------ 豆瓣一键登录 */
+.db-login {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(43, 179, 88, 0.09), rgba(43, 179, 88, 0.02));
+  border: 1px solid rgba(43, 179, 88, 0.22);
+}
+
+.db-login-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.db-login-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.db-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2bb358;
+  box-shadow: 0 0 0 3px rgba(43, 179, 88, 0.16);
+}
+
+.db-login-sub {
+  margin-top: 5px;
+  font-size: 11.8px;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.db-login .btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.db-login-note {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 11.8px;
+  line-height: 1.6;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.045);
+  border-left: 2px solid rgba(43, 179, 88, 0.5);
+}
+
+.db-manual {
+  margin-top: 14px;
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+}
+
+.db-manual > summary {
+  cursor: pointer;
+  font-size: 11.8px;
+  color: var(--fg-dim);
+  list-style: none;
+  user-select: none;
+}
+
+.db-manual > summary::-webkit-details-marker {
+  display: none;
+}
+
+.db-manual > summary::before {
+  content: '▸ ';
+  display: inline-block;
+  transition: transform 0.16s ease;
+}
+
+.db-manual[open] > summary::before {
+  content: '▾ ';
+}
+
+.db-manual > summary:hover {
+  color: var(--text);
+}
+
+.db-manual .kv {
+  margin-top: 12px;
+}
+
 /* ------------------------------------------------------- 漫威 / DC 分类 */
 .ip-wrap {
   display: flex;
@@ -2240,6 +2335,224 @@ a.section-more:hover {
   margin-left: auto;
 }
 
+/* ------------------------------------------- 漫威/DC：系列筛选条 + 一行一族 */
+
+.ip-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-2);
+  font-size: 12px;
+  transition: all 140ms var(--ease);
+}
+
+.ip-chip span {
+  font-size: 10.5px;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.ip-chip:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.ip-chip.on {
+  background: #fff;
+  border-color: #fff;
+  color: #0b0d10;
+}
+
+.ip-chip.on span {
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.ip-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+/* 族总览：一族一张封面，一屏扫完整个宇宙 */
+.ip-fams {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 16px 14px;
+}
+
+.ip-fam {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ip-fam-poster {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding-top: 148%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  transition: transform 180ms var(--ease), box-shadow 180ms var(--ease);
+}
+
+/* Poster 自己带 2/3 的宽高比，这里把内层铺满，交给父级定高 */
+.ip-fam-poster > .poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.ip-fam-poster img {
+  transition: transform 320ms var(--ease);
+}
+
+.ip-fam:hover .ip-fam-poster {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45);
+}
+
+.ip-fam:hover .ip-fam-poster img {
+  transform: scale(1.04);
+}
+
+.ip-fam-n {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ip-fam-name {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color 140ms var(--ease);
+}
+
+.ip-fam:hover .ip-fam-name {
+  color: var(--text);
+}
+
+.ip-group-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ip-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-2);
+  font-size: 11.5px;
+  transition: all 140ms var(--ease);
+}
+
+.ip-back:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.ip-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ip-row-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--text-1);
+}
+
+.ip-row-title .muted {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ip-row-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 11.5px;
+  transition: color 140ms var(--ease);
+}
+
+.ip-row-more:hover {
+  color: var(--text-2);
+}
+
+/* 一行横着排，超出就左右滚；滚动条藏起来，靠鼠标/触控板拖 */
+.ip-row {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.ip-row::-webkit-scrollbar {
+  height: 0;
+}
+
+.ip-row .vod-card {
+  flex: 0 0 122px;
+  width: 122px;
+}
+
 /* 分段标题右边一排按钮 */
 .head-actions {
   display: flex;
@@ -2270,9 +2583,43 @@ a.section-more:hover {
 
 /* 占位块：一块安静的深色，不做扫光，看着不像一直在闪 */
 .skeleton {
+  position: relative;
+  overflow: hidden;
   display: block;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.045);
+}
+
+/*
+ * 骨架屏扫光：一道柔光从左往右反复掠过去。
+ * 灰块一直「呼吸」着，就知道是在加载，而不是卡死了。
+ */
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.07) 42%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(255, 255, 255, 0.07) 58%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: sk-sweep 1250ms ease-in-out infinite;
+}
+
+@keyframes sk-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation-duration: 2600ms;
+  }
 }
 
 .sk-poster {
@@ -2582,12 +2929,23 @@ a.section-more:hover {
 }
 
 /* ---- 分类页（方案 A：单行 chip + 网格 + 无限滚动） ---- */
+/*
+ * 分类栏吸顶：滚到哪都留着一排分类和排序，不用滚回顶部再换。
+ * 贴一层同色渐变兜住底下的卡片，滚过去不会透出来。
+ */
 .cat-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: 2px 0 18px;
+  margin: 2px -28px 18px;
+  padding: 12px 28px 14px;
+  /* 底板做实：滚上去的内容一律被挡住，不留半截残影 */
+  background: var(--bg);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 /* 右边的排序段 + 计数 */
@@ -3003,6 +3361,105 @@ a.section-more:hover {
 .continue-grid .continue-card {
   flex: none;
   width: auto;
+}
+
+/* ------------------------------------------------ 继续观看：列表样式 */
+
+.cw-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.cw-head,
+.cw-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.7fr) 84px minmax(104px, 0.9fr) 84px 84px 78px;
+  align-items: center;
+  gap: 10px;
+}
+
+.cw-head {
+  padding: 8px 12px;
+  font-size: 11.5px;
+  color: var(--text-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.cw-row {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition: background 140ms var(--ease);
+}
+
+.cw-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.cw-c1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cw-poster {
+  flex: none;
+  width: 38px;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+
+.cw-poster .poster {
+  border: 0;
+  border-radius: 0;
+}
+
+.cw-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cw-prog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cw-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.cw-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #3b82f6);
+}
+
+.cw-pct {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-c6 {
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--text-4);
 }
 
 /* ================================================ 播放页返回键（纯箭头，无底） */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RatingHint, Vod } from '@shared/types'
 import { VodCard } from '@/components/VodCard'
+import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
 import { primeRatings, useStore } from '@/store'
 import { metaKeyOf } from '@/lib/rating'
@@ -31,6 +32,26 @@ function scoreOf(v: Vod, ratings: Record<string, RatingHint>): number {
   if (typeof h.douban === 'number') return h.douban
   if (typeof h.tomato === 'number') return h.tomato / 10
   return -1
+}
+
+/**
+ * 同族别名：系列名不一样、但在观众心里就是一家人的，硬归到同一族。
+ * 典型的就是「蜘蛛侠」——托比老版、MCU 版、超凡版、动画版，一共几个重启，
+ * 分成四行看很别扭，合成一行按年份顺下来才对。
+ */
+const FAM_ALIAS: Record<string, string> = {
+  超凡蜘蛛侠: '蜘蛛侠',
+  蜘蛛侠平行宇宙: '蜘蛛侠',
+  蜘蛛侠纵横宇宙: '蜘蛛侠'
+}
+
+function stem(s: string): string {
+  const base = s
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[：:·].*$/, '')
+    .replace(/\s+/g, '')
+    .trim()
+  return FAM_ALIAS[base] ?? base
 }
 
 export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
@@ -77,7 +98,12 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
 
   const pool = useMemo(() => items.filter((v) => (v.ip?.kind ?? 'movie') === kind), [items, kind])
 
-  /** 系列聚合：按系列首部的位置把整组拎到一起，组内按序号 */
+  /**
+   * 系列聚类：名字主干相同的归一族。
+   * 「蜘蛛侠」「蜘蛛侠（老版）」「蜘蛛侠：平行宇宙」「超凡蜘蛛侠」都落到「蜘蛛侠」，
+   * 这样老版、MCU 版、超凡版能挨在一块，而不是被时间线序号拆到两处。
+   */
+  /** 系列聚合：族内按序号，族之间按最早的时间线位置 */
   const groups = useMemo(() => {
     if (sort !== 'series') return null
     const map = new Map<string, Vod[]>()
@@ -96,18 +122,46 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
       })
       const min = Math.min(...arr.map((v) => v.ip?.line ?? 999))
       const year = Math.min(...arr.map((v) => yearOf(v) || 9999))
-      return { series, items: arr, min, year }
+      return { series, stem: stem(series), items: arr, min, year }
     })
     list.sort((a, b) => a.min - b.min || a.year - b.year)
-    return list
+
+    // 并族：同名主干合成一条，族内仍按时间线/序号排
+    const fams: { key: string; label: string; items: Vod[]; min: number; year: number }[] = []
+    for (const g of list) {
+      const hit = fams.find((f) => f.key === g.stem)
+      if (hit) {
+        hit.items.push(...g.items)
+        hit.min = Math.min(hit.min, g.min)
+        hit.year = Math.min(hit.year, g.year)
+      } else {
+        fams.push({ key: g.stem, label: g.stem, items: [...g.items], min: g.min, year: g.year })
+      }
+    }
+    for (const f of fams) {
+      f.items.sort(
+        (a, b) =>
+          (a.ip?.line ?? 999) - (b.ip?.line ?? 999) ||
+          (a.ip?.no ?? 0) - (b.ip?.no ?? 0) ||
+          (yearOf(a) || 9999) - (yearOf(b) || 9999)
+      )
+    }
+    fams.sort((a, b) => a.min - b.min || a.year - b.year)
+    return fams
   }, [pool, sort])
 
-  /** 成系列的（≥2 部）单独成组，单片汇到末尾一个网格，别让 18 个 1 部的组把版面撑散 */
-  const seriesGroups = useMemo(() => groups?.filter((g) => g.items.length > 1) ?? null, [groups])
-  const singles = useMemo(
-    () => groups?.filter((g) => g.items.length === 1).map((g) => g.items[0]) ?? [],
-    [groups]
-  )
+  /** 成系列的（≥2 部）单独成行，单片汇到末尾一行，别让 18 个单片把版面撑散 */
+  const seriesRows = useMemo(() => groups?.filter((g) => g.items.length > 1) ?? null, [groups])
+  const singles = useMemo(() => groups?.filter((g) => g.items.length === 1).flatMap((g) => g.items) ?? [], [groups])
+
+  /** 只看某一个系列 */
+  const [focus, setFocus] = useState<string | null>(null)
+  const focused = useMemo(() => groups?.find((g) => g.key === focus) ?? null, [groups, focus])
+
+  // 换厂牌 / 电影↔剧集 / 换排序，聚焦的那个系列就不再有效了
+  useEffect(() => {
+    setFocus(null)
+  }, [owner, kind, sort])
 
   const flat = useMemo(() => {
     if (sort === 'series') return null
@@ -198,34 +252,89 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
         ) : null}
       </div>
 
-      {seriesGroups
-        ? seriesGroups.map((g) => (
-            <section className="ip-group" key={g.series}>
-              <h3 className="ip-group-title">
-                {g.series}
-                <span className="muted"> · {g.items.length} 部</span>
-              </h3>
-              <div className="home-grid cat-grid">
-                {g.items.map((v) => (
-                  <VodCard key={`${v.siteId}-${v.vodId}`} vod={v} />
-                ))}
-              </div>
-            </section>
-          ))
-        : null}
+      {/* 系列筛选：点一个只看那一族，长列表就不用一路往下翻了 */}
+      {groups && groups.length > 2 ? (
+        <div className="ip-filter">
+          <button
+            type="button"
+            className={`ip-chip${focus === null ? ' on' : ''}`}
+            onClick={() => setFocus(null)}
+          >
+            全部 <span>{pool.length}</span>
+          </button>
+          {groups.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              className={`ip-chip${focus === g.key ? ' on' : ''}`}
+              onClick={() => setFocus(focus === g.key ? null : g.key)}
+            >
+              {g.label} <span>{g.items.length}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
-      {singles.length ? (
+      {/* 只看一个系列：铺成网格，一屏看全 */}
+      {focused ? (
         <section className="ip-group">
-          <h3 className="ip-group-title">
-            单片
-            <span className="muted"> · {singles.length} 部</span>
-          </h3>
+          <div className="ip-group-head">
+            <button type="button" className="ip-back" onClick={() => setFocus(null)}>
+              <Icon name="left" size={13} /> 全部系列
+            </button>
+            <h3 className="ip-group-title">
+              {focused.label}
+              <span className="muted"> · {focused.items.length} 部</span>
+            </h3>
+          </div>
           <div className="home-grid cat-grid">
-            {singles.map((v) => (
+            {focused.items.map((v) => (
               <VodCard key={`${v.siteId}-${v.vodId}`} vod={v} />
             ))}
           </div>
         </section>
+      ) : null}
+
+      {/* 默认：一族一张封面，一屏就能把整个宇宙扫完；点进去看这一族全部影片 */}
+      {!focused && seriesRows ? (
+        <>
+          <div className="ip-fams">
+            {seriesRows.map((g) => {
+              const cover = g.items[0]
+              return (
+                <button
+                  type="button"
+                  className="ip-fam"
+                  key={g.key}
+                  title={`${g.label} · ${g.items.length} 部`}
+                  onClick={() => setFocus(g.key)}
+                >
+                  <span className="ip-fam-poster">
+                    <Poster src={cover.pic} name={cover.name} siteId={cover.siteId} vodId={cover.vodId} />
+                    <span className="ip-fam-n">{g.items.length}</span>
+                  </span>
+                  <span className="ip-fam-name">{g.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {singles.length ? (
+            <section className="ip-row-wrap">
+              <div className="ip-row-head">
+                <h3 className="ip-row-title">
+                  单片
+                  <span className="muted"> · {singles.length} 部</span>
+                </h3>
+              </div>
+              <div className="ip-row">
+                {singles.map((v) => (
+                  <VodCard key={`${v.siteId}-${v.vodId}`} vod={v} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </>
       ) : null}
 
       {flat?.length ? (
