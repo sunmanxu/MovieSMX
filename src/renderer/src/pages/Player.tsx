@@ -234,13 +234,12 @@ export function Player(): JSX.Element {
   }
 
   /*
-   * 小窗里鼠标停一会儿就只留画面：
-   * 除了 Artplayer 自己的控制条，连左上角剧集名和右上角三个窗口按钮一起淡出。
+   * 鼠标停一会儿就只留画面：左上角返回键和剧集名、右上角置顶/最小化/最大化/关闭
+   * 一起淡出，跟 Artplayer 底部控制条同步；动一下鼠标立刻回来。
    */
   useEffect(() => {
-    if (!miniOn) return
     let timer = 0
-    const IDLE = 2600
+    const IDLE = 2800
     const wake = (): void => {
       document.body.classList.remove('mx-idle')
       window.clearTimeout(timer)
@@ -259,7 +258,7 @@ export function Player(): JSX.Element {
       window.removeEventListener('wheel', wake)
       window.removeEventListener('keydown', wake)
     }
-  }, [miniOn])
+  }, [])
 
   // 这次的进度记录（同一站点/影片/线路/集）
   const saved = useMemo(() => {
