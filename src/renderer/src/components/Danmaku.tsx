@@ -16,19 +16,35 @@ interface Props {
   lineGap: number
   /** 滚动速度 px / 秒，越大越快 */
   speed: number
-  /** 防止重叠：轨道全占着就排队等，宁可晚一步也不糊在一起 */
+  /** 防重叠：一条轨道的上一条尾巴进了画面才接新的，不去糊成一坨 */
   noOverlap: boolean
 }
 
-/** 等太久还没轮到就丢掉，别让弹幕越积越多、跟画面完全脱节 */
-const QUEUE_TTL = 2600
+interface Live {
+  el: HTMLSpanElement
+  /** 当前左缘 x（px，相对弹幕层） */
+  x: number
+  /** 宽度 */
+  w: number
+  lane: number
+}
+
+/** 没抢到轨道先挂起；挂太久就跟画面脱节了，直接丢 */
+const PENDING_TTL = 4000
+const PENDING_MAX = 80
+/** 首尾之间留一点缝，贴着边也算糊在一起 */
+const MIN_GAP = 30
 
 /**
- * 弹幕层：自己算位置，不用现成的弹幕库。
- * 视频暂停就整体冻住，往回拖就直接清屏重排。
+ * 弹幕层。
  *
- * 重叠的根源是「轨道都占着还硬塞」，所以这里改成：没空轨就先挂起，
- * 等轨道空出来再放；实在等太久（做成 2.6 秒）就丢掉这一条。
+ * 位置自己算、位置自己推（rAF 驱动 transform），不用 CSS animation，
+ * 这样「每条弹幕此刻在哪儿、尾巴到没到边界」都是可读的真值，
+ * 排轨道不用靠估算时长，不会出现「全屏只剩一条」或者「一堆糊在同一行」。
+ *
+ * 不重叠的判定：同一轨道里最靠右那条的尾巴离开了右边界（留 MIN_GAP），
+ * 新的一条才从右边进场。所有弹幕速度一致，进场后间距恒定，不会追尾。
+ * 轨道全占着就把这条挂起，等空出来再放（最多等 4 秒）。
  */
 export function Danmaku({
   art,
@@ -43,65 +59,93 @@ export function Danmaku({
 }: Props): JSX.Element {
   const layerRef = useRef<HTMLDivElement>(null)
   const ptrRef = useRef(0)
-  const lastRef = useRef(0)
-  const lanesRef = useRef<number[]>([])
-  /** 没轮到轨道的弹幕，按到达顺序排着 */
-  const queueRef = useRef<{ item: DanmakuItem; at: number }[]>([])
+  const liveRef = useRef<Live[]>([])
+  const pendingRef = useRef<{ item: DanmakuItem; at: number }[]>([])
 
   // 换集/换片：从头开始
   useEffect(() => {
     ptrRef.current = 0
-    lastRef.current = 0
-    lanesRef.current = []
-    queueRef.current = []
+    liveRef.current = []
+    pendingRef.current = []
     layerRef.current?.replaceChildren()
   }, [items])
 
   useEffect(() => {
     const layer = layerRef.current
-    if (!layer || !art || !enabled || items.length === 0) {
-      if (layer) layer.replaceChildren()
-      queueRef.current = []
-      return
-    }
+    if (!layer) return
+    layer.replaceChildren()
+    liveRef.current = []
+    pendingRef.current = []
+    ptrRef.current = 0
+    if (!art || !enabled || items.length === 0) return
 
-    let raf = 0
-    let alive = true
-    let spawnBudget = 6
     const laneH = Math.max(14, Math.round(fontSize * lineGap))
     const spd = Math.max(40, speed)
+    /** 每条轨道上一次被用到的时刻，挑轨道时优先最久没用过的 */
+    const laneUse: number[] = []
+    let raf = 0
+    let alive = true
+    let lastTs = performance.now()
+    let prevT = -1
 
-    const clear = (): void => {
+    const clearAll = (): void => {
       layer.replaceChildren()
-      lanesRef.current = []
-      queueRef.current = []
+      liveRef.current = []
+      pendingRef.current = []
+      laneUse.length = 0
     }
 
-    const countLanes = (): number => {
-      const h = layer.clientHeight
-      return Math.max(1, Math.floor(h / laneH))
+    /** 弹幕层的实际高度；百分比高度万一没解析出来就按播放器高度兜一下 */
+    const availH = (): number => {
+      const h = layer.getBoundingClientRect().height
+      if (h > 0) return h
+      const ph = layer.parentElement?.getBoundingClientRect().height ?? 0
+      return ph > 0 ? ph * Math.max(0.25, Math.min(1, area)) : 0
     }
 
-    /**
-     * 挑一条轨道：返回 null 表示现在没有空位。
-     * 「空」的判定是前一条的尾巴已经完全进入画面，新的一条才敢接上。
-     */
-    const pickLane = (width: number): number | null => {
-      const laneCount = Math.max(1, countLanes())
-      const now = performance.now()
-      let best = 0
-      let bestFree = Infinity
-      for (let i = 0; i < laneCount; i++) {
-        const free = lanesRef.current[i] ?? 0
-        if (free < bestFree) {
-          bestFree = free
+    const laneCount = (): number => {
+      const h = availH()
+      const n = Math.floor(h / laneH)
+      // 至少留 3 条，别让区域小的时候一屏只剩一条弹幕
+      return Math.max(3, n)
+    }
+
+    /** 某条轨道上最靠右的那条弹幕的尾巴位置；空轨道返回 -Infinity */
+    const laneTail = (lane: number): number => {
+      let tail = -Infinity
+      for (const l of liveRef.current) {
+        if (l.lane !== lane) continue
+        const r = l.x + l.w
+        if (r > tail) tail = r
+      }
+      return tail
+    }
+
+    /** 挑轨道：能接的里面挑最久没用过的，让弹幕摊开而不是全挤在前几条 */
+    const pickLane = (): number => {
+      const n = laneCount()
+      const cw = layer.clientWidth
+      let best = -1
+      let bestUse = Infinity
+      let tightLane = 0
+      let tightTail = Infinity
+      for (let i = 0; i < n; i++) {
+        const tail = laneTail(i)
+        const use = laneUse[i] ?? 0
+        if (tail <= cw - MIN_GAP && use < bestUse) {
+          bestUse = use
           best = i
         }
+        if (tail < tightTail) {
+          tightTail = tail
+          tightLane = i
+        }
       }
-      if (noOverlap && bestFree > now) return null
-      // 留 170ms 余量：字宽测量和动画起帧有一点点误差，不然会擦到边
-      lanesRef.current[best] = Math.max(now, bestFree) + (width / spd) * 1000 + 170
-      return best
+      if (best >= 0) {
+        laneUse[best] = performance.now()
+        return best
+      }
+      return noOverlap ? -1 : tightLane
     }
 
     const spawn = (item: DanmakuItem): boolean => {
@@ -110,43 +154,42 @@ export function Danmaku({
       el.textContent = item.text
       el.style.fontSize = `${fontSize}px`
       if (item.color) el.style.color = item.color
-      // 先藏起来量宽度，免得没抢到轨道时闪一下
+      // 先藏起来量宽度，抢不到轨道时不会闪一下
       el.style.visibility = 'hidden'
       layer.appendChild(el)
 
-      const width = el.offsetWidth
-      const lane = pickLane(width)
-      if (lane === null) {
+      const w = el.offsetWidth
+      if (w <= 0) {
         el.remove()
         return false
       }
 
-      el.style.visibility = ''
+      const lane = pickLane()
+      if (lane < 0) {
+        el.remove()
+        return false
+      }
+
+      const x = layer.clientWidth + 2
       el.style.top = `${lane * laneH}px`
-      const span = layer.clientWidth + width
-      el.style.setProperty('--from', `${layer.clientWidth}px`)
-      el.style.setProperty('--to', `${-width}px`)
-      el.style.animationDuration = `${Math.max(6, span / spd)}s`
-      el.addEventListener('animationend', () => el.remove(), { once: true })
+      el.style.transform = `translate3d(${x}px, 0, 0)`
+      el.style.visibility = ''
+      liveRef.current.push({ el, x, w, lane })
       return true
     }
 
-    /** 把排队里的往外放，放不动就停（保持先后顺序） */
-    const drain = (): void => {
-      const now = performance.now()
-      while (queueRef.current.length) {
-        const head = queueRef.current[0]
-        // 拖太久了就丢掉，别让屏幕上出现「说上一句话」的弹幕
-        if (now - head.at > QUEUE_TTL) {
-          queueRef.current.shift()
+    const advance = (dt: number): void => {
+      const next: Live[] = []
+      for (const l of liveRef.current) {
+        l.x -= spd * dt
+        if (l.x + l.w < -8) {
+          l.el.remove()
           continue
         }
-        if (spawnBudget <= 0) return
-        if (layer.childElementCount > 42) return
-        if (!spawn(head.item)) return
-        queueRef.current.shift()
-        spawnBudget--
+        l.el.style.transform = `translate3d(${l.x}px, 0, 0)`
+        next.push(l)
       }
+      liveRef.current = next
     }
 
     const seekIndex = (t: number): number => {
@@ -163,38 +206,52 @@ export function Danmaku({
       return res
     }
 
-    const tick = (): void => {
+    const tick = (ts: number): void => {
       if (!alive) return
-      const t = art.video.currentTime
-      const prev = lastRef.current
-      layer.classList.toggle('paused', art.video.paused)
+      const dt = Math.min(0.12, Math.max(0, (ts - lastTs) / 1000))
+      lastTs = ts
 
-      if (t < prev - 1.5 || t > prev + 3) {
-        // 拖进度或刚开始：清屏，从新位置往后接
+      const v = art.video
+      const playing = !v.paused && !v.ended
+      const t = v.currentTime
+
+      if (prevT < 0 || t < prevT - 1.5 || t > prevT + 3) {
+        // 拖进度：清屏，从新位置往后接
         ptrRef.current = seekIndex(t)
-        clear()
-        spawnBudget = 8
-      } else if (!art.video.paused) {
-        while (ptrRef.current < items.length && items[ptrRef.current].time <= t) {
+        clearAll()
+      } else if (playing) {
+        let budget = 3
+        while (ptrRef.current < items.length && items[ptrRef.current].time <= t && budget > 0) {
           const item = items[ptrRef.current]
           ptrRef.current++
-          if (item.time < t - 1.2) continue // 太旧的不要，避免瞬间糊屏
-          if (layer.childElementCount > 42 || spawnBudget <= 0) {
-            // 排不上就挂起，等有空位（防止重叠时才会真的等）
-            if (queueRef.current.length < 60) queueRef.current.push({ item, at: performance.now() })
-            continue
-          }
+          if (item.time < t - 1.2) continue // 太旧的不补，避免一进来糊屏
           if (!spawn(item)) {
-            if (queueRef.current.length < 60) queueRef.current.push({ item, at: performance.now() })
+            if (pendingRef.current.length < PENDING_MAX) {
+              pendingRef.current.push({ item, at: ts })
+            }
             continue
           }
-          spawnBudget--
+          budget--
         }
-        if (spawnBudget < 8) spawnBudget += 0.08
-        drain()
+        // 轨道空出来了，把挂起的往外放（保持先后顺序）
+        while (pendingRef.current.length > 0 && budget > 0) {
+          const head = pendingRef.current[0]
+          if (ts - head.at > PENDING_TTL) {
+            pendingRef.current.shift()
+            continue
+          }
+          if (!spawn(head.item)) break
+          pendingRef.current.shift()
+          budget--
+        }
       }
 
-      lastRef.current = t
+      if (playing) advance(dt)
+
+      // 排查用：轨道数 / 屏上条数 / 挂起条数
+      layer.dataset.stat = `${laneCount()}|${liveRef.current.length}|${pendingRef.current.length}`
+
+      prevT = t
       raf = requestAnimationFrame(tick)
     }
 
@@ -202,9 +259,9 @@ export function Danmaku({
     return () => {
       alive = false
       cancelAnimationFrame(raf)
-      clear()
+      clearAll()
     }
-  }, [art, items, enabled, fontSize, lineGap, speed, noOverlap])
+  }, [art, items, enabled, fontSize, lineGap, speed, noOverlap, area])
 
   return (
     <div

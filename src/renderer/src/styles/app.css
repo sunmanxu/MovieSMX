@@ -1944,23 +1944,8 @@ a.section-more:hover {
   text-shadow:
     0 1px 2px rgba(0, 0, 0, 0.95),
     0 0 5px rgba(0, 0, 0, 0.8);
+  /* 位置由 Danmaku.tsx 每帧写 transform，不走 CSS animation */
   will-change: transform;
-  animation-name: dm-run;
-  animation-timing-function: linear;
-  animation-fill-mode: forwards;
-}
-
-.dm-layer.paused .dm-item {
-  animation-play-state: paused;
-}
-
-@keyframes dm-run {
-  from {
-    transform: translateX(var(--from));
-  }
-  to {
-    transform: translateX(var(--to));
-  }
 }
 
 /*
