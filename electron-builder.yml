@@ -14,6 +14,9 @@ files:
   - '!{.dev-out.log,.dev-err.log,README.md,CHANGELOG.md,package-lock.json}'
   - '!data/**'
   - '!release/**'
+  # 这两坨已经用 extraResources 单独带走了，别在 asar 里再存一份
+  - '!build/danmu/**'
+  - '!build/ipcovers/**'
 
 asar: true
 
@@ -26,6 +29,9 @@ extraResources:
   # 弹幕服务随包带走，别的电脑装完直接有弹幕
   - from: build/danmu
     to: danmu
+  # 漫威 / DC 的海报（约 3.6MB）：这两个分类片子基本不变，带上就永远不缺图
+  - from: build/ipcovers
+    to: ipcovers
 
 win:
   icon: build/icon.ico

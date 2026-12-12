@@ -10,3 +10,4 @@ data/
 # 弹幕服务运行时（打包时从本机已有目录同步，不进仓库）
 build/danmu/
 
+scripts/ipcovers-fail.txt

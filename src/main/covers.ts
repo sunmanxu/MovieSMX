@@ -1,4 +1,4 @@
-import { net, protocol } from 'electron'
+import { app, net, protocol } from 'electron'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -112,6 +112,30 @@ function cachedPath(remote: string): string | null {
   for (const ext of EXTS) {
     const file = `${base}.${ext}`
     if (existsSync(file)) return file
+  }
+  return null
+}
+
+/**
+ * 内置封面池：打包时把漫威 / DC 的海报一起带走（约 3.6MB，130 张）。
+ * 这两个分类的片子基本不变，图床却经常挂（采集站换 CDN、开防盗链），
+ * 所以先认内置的那份——进分类零网络、零灰块，也不占用户磁盘。
+ */
+function bundledDirs(): string[] {
+  const out: string[] = []
+  if (process.resourcesPath) out.push(join(process.resourcesPath, 'ipcovers'))
+  // 开发态：build/ipcovers 就在仓库里
+  out.push(join(app.getAppPath(), 'build', 'ipcovers'))
+  return out
+}
+
+function bundledPath(remote: string): string | null {
+  const base = hashOf(remote)
+  for (const dir of bundledDirs()) {
+    for (const ext of EXTS) {
+      const file = join(dir, `${base}.${ext}`)
+      if (existsSync(file)) return file
+    }
   }
   return null
 }
@@ -270,6 +294,25 @@ export function installImageCache(): void {
         return imageResponse(body, type)
       } catch {
         /* 读坏了就重新下 */
+      }
+    }
+
+    // 内置池优先于「刚失败过」的记号：图床挂了但包里带着这张图，照样能显示
+    const baked = bundledPath(remote)
+    if (baked) {
+      try {
+        const body = readFileSync(baked)
+        const ext = baked.slice(baked.lastIndexOf('.') + 1)
+        const type = Object.keys(MIME).find((k) => MIME[k] === ext) ?? 'image/jpeg'
+        // 顺手落到用户缓存里，之后就不必每次都读安装目录
+        try {
+          writeFileSync(`${join(cacheDir(), hashOf(remote))}.${ext}`, body)
+        } catch {
+          /* 写不进去也照常返回 */
+        }
+        return imageResponse(body, type)
+      } catch {
+        /* 读坏了就当没有，继续走网络 */
       }
     }
 

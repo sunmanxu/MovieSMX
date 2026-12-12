@@ -129,6 +129,35 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
     return () => window.clearTimeout(t)
   }, [near, loaded, broken, finalSrc, retry, stepDown])
 
+  /**
+   * 认输之后别钉死。开机那一瞬间几百张图一起进场，图床稍微慢半拍就会有一批判死，
+   * 而漫威 / DC 现在两块常驻不卸载，判死的卡再也不会重新挂载——就永久钉在首字占位上。
+   * 所以全链失败后再给三轮机会：20 秒冷却一次，窗口重新可见也立刻试一次。
+   */
+  const heals = useRef(0)
+  useEffect(() => {
+    if (!broken || heals.current >= 3) return
+    const revive = (): void => {
+      if (heals.current >= 3) return
+      heals.current += 1
+      askedAlt.current = false
+      retryRef.current = 0
+      setAlts([])
+      setIdx(0)
+      setRetry(0)
+      setBroken(false)
+    }
+    const t = window.setTimeout(revive, 20_000)
+    const onShow = (): void => {
+      if (document.visibilityState === 'visible') revive()
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      window.clearTimeout(t)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [broken])
+
   const show = !broken && Boolean(finalSrc)
   // 重试时给 URL 挂个小尾巴：换一次浏览器缓存键，免得又拿到刚才那个 404
   const imgSrc = retry > 0 ? `${finalSrc}${finalSrc.includes('?') ? '&' : '?'}rt=${retry}` : finalSrc
