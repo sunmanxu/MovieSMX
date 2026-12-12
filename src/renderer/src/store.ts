@@ -57,10 +57,6 @@ export function subscribe(fn: () => void): () => void {
   return () => listeners.delete(fn)
 }
 
-export function getState(): State {
-  return state
-}
-
 export function useStore<T>(selector: (s: State) => T): T {
   return useSyncExternalStore(
     subscribe,
@@ -197,10 +193,6 @@ export async function toggleFavorite(item: Omit<FavoriteItem, 'addedAt'>): Promi
     : await window.api.library.addFavorite({ ...item, addedAt: Date.now() })
   set({ favorites })
   toast(exists ? '已取消收藏' : '已收藏')
-}
-
-export function isFavorite(siteId: string, vodId: string): boolean {
-  return state.favorites.some((f) => f.siteId === siteId && f.vodId === vodId)
 }
 
 export function updateSettings(patch: Partial<AppSettings>): void {

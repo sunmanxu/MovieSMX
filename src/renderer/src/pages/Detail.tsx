@@ -5,7 +5,7 @@ import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
 import { lineLabel, metaLine, tidyText } from '@/lib/format'
 import { imgCss } from '@/lib/img'
-import { toggleFavorite, useStore } from '@/store'
+import { toast, toggleFavorite, useStore } from '@/store'
 
 function starsOf(rating: number): string {
   const full = Math.round(rating / 2)
@@ -306,11 +306,12 @@ export function Detail(): JSX.Element {
                 type="button"
                 className="btn btn-lg"
                 title="豆瓣需要登录 Cookie 才能在本页显示短评，这里直接打开豆瓣"
-                onClick={() =>
+                onClick={() => {
+                  toast('豆瓣没匹配到这部，已在浏览器打开搜索')
                   void window.api.openExternal(
                     `https://www.douban.com/search?q=${encodeURIComponent(detail.name)}`
                   )
-                }
+                }}
               >
                 <Icon name="chat" size={16} /> 豆瓣短评
               </button>

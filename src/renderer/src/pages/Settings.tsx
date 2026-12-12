@@ -141,6 +141,9 @@ export function Settings(): JSX.Element {
               <div className={`sub-item${sub.enabled ? '' : ' off'}`} key={sub.id}>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={sub.enabled}
+                  aria-label={`${sub.name} 订阅开关`}
                   className={`switch${sub.enabled ? ' on' : ''}`}
                   title={sub.enabled ? '停用这个订阅' : '启用这个订阅'}
                   onClick={() => void toggleSub(sub.id, !sub.enabled)}
@@ -203,6 +206,10 @@ export function Settings(): JSX.Element {
             <div className="kv-value">
               <button
                 type="button"
+                role="switch"
+                aria-checked={settings.autoNext}
+                aria-label="自动下一集"
+                title={settings.autoNext ? '自动下一集：开' : '自动下一集：关'}
                 className={`switch${settings.autoNext ? ' on' : ''}`}
                 onClick={() => updateSettings({ autoNext: !settings.autoNext })}
               >
