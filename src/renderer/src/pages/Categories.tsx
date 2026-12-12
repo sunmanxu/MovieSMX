@@ -99,6 +99,16 @@ export function Categories(): JSX.Element {
   const [err, setErr] = useState('')
   const ratings = useStore((s) => s.ratings)
 
+  /**
+   * 漫威 / DC 两块常驻：切换只切可见性，不卸组件。
+   * 一卸一挂封面就得从磁盘重读一遍，中间会闪一整屏灰块，看着像作品丢了。
+   * 第一次进到这两类里才挂，挂上就不拆了。
+   */
+  const [ipOn, setIpOn] = useState(false)
+  useEffect(() => {
+    if (isIp(cat)) setIpOn(true)
+  }, [cat])
+
   const pageRef = useRef(0)
   const seqRef = useRef(0)
   const busyRef = useRef(false)
@@ -260,7 +270,15 @@ export function Categories(): JSX.Element {
         </div>
       </div>
 
-      {isIp(cat) ? <IpCategory key={cat} owner={cat} /> : null}
+      {ipOn ? (
+        <div className="ip-panes">
+          {(['marvel', 'dc'] as const).map((k) => (
+            <div key={k} className={`ip-pane${cat === k ? '' : ' off'}`} aria-hidden={cat !== k}>
+              <IpCategory owner={k} />
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {!isIp(cat) && items.length ? (
         <div className="home-grid cat-grid">

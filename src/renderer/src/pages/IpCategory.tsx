@@ -163,6 +163,20 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
     setFocus(null)
   }, [owner, kind, sort])
 
+  /**
+   * 漫威和 DC 两块现在都常驻，各自有一份 state。
+   * 「电影 / 剧集」「排序」是全局偏好，一块改了另一块得跟上，不然切过去画风就变了。
+   */
+  useEffect(() => {
+    const sync = (): void => {
+      setKind(localStorage.getItem(KIND_KEY) === 'tv' ? 'tv' : 'movie')
+      const saved = localStorage.getItem(SORT_KEY)
+      setSort((SORTS.find((s) => s.key === saved)?.key ?? 'series') as IpSort)
+    }
+    window.addEventListener('moviesmx:ipsync', sync)
+    return () => window.removeEventListener('moviesmx:ipsync', sync)
+  }, [])
+
   const flat = useMemo(() => {
     if (sort === 'series') return null
     const arr = [...pool]
@@ -192,6 +206,7 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
             onClick={() => {
               setKind('movie')
               localStorage.setItem(KIND_KEY, 'movie')
+              window.dispatchEvent(new Event('moviesmx:ipsync'))
             }}
           >
             电影
@@ -202,6 +217,7 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
             onClick={() => {
               setKind('tv')
               localStorage.setItem(KIND_KEY, 'tv')
+              window.dispatchEvent(new Event('moviesmx:ipsync'))
             }}
           >
             剧集
@@ -219,6 +235,7 @@ export function IpCategory({ owner }: { owner: Owner }): JSX.Element {
               onClick={() => {
                 setSort(s.key)
                 localStorage.setItem(SORT_KEY, s.key)
+                window.dispatchEvent(new Event('moviesmx:ipsync'))
               }}
             >
               {s.label}

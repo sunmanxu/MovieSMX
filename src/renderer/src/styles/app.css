@@ -2376,6 +2376,31 @@ a.section-more:hover {
 }
 
 /* ------------------------------------------------------- 漫威 / DC 分类 */
+
+/*
+ * 两个厂牌各占一个 pane，切走的那块不卸载，只是叠到原地隐身。
+ * 用 visibility 而不是 display:none：display 一没，Poster 的 IntersectionObserver
+ * 就判定不到相交、封面不再预取，切回来又得等一轮。
+ */
+.ip-panes {
+  position: relative;
+}
+
+.ip-pane {
+  position: relative;
+}
+
+.ip-pane.off {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
 .ip-wrap {
   display: flex;
   flex-direction: column;
