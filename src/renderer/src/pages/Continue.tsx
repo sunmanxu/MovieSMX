@@ -31,7 +31,7 @@ export function Continue(): JSX.Element {
               <Link
                 className="continue-card"
                 key={group.key}
-                to={`/play/${encodeURIComponent(item.siteId)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`}
+                to={`/play/${encodeURIComponent(item.siteId)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}?n=${encodeURIComponent(group.name)}`}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   setMenu({
@@ -52,7 +52,13 @@ export function Continue(): JSX.Element {
                 }}
               >
                 <div className="continue-poster">
-                  <Poster src={item.pic || group.pic} name={group.name} noBadge />
+                  <Poster
+                    src={item.pic || group.pic}
+                    name={group.name}
+                    siteId={item.siteId}
+                    vodId={item.vodId}
+                    noBadge
+                  />
                   <span className="continue-play">
                     <Icon name="play" size={18} />
                   </span>

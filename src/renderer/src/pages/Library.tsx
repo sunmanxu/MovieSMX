@@ -64,7 +64,7 @@ export function Library(): JSX.Element {
               >
                 <Link className="result-card" to={`/detail/${encodeURIComponent(f.siteId)}/${encodeURIComponent(f.vodId)}`}>
                   <div className="result-poster">
-                    <Poster src={f.pic} name={f.name} />
+                    <Poster src={f.pic} name={f.name} siteId={f.siteId} vodId={f.vodId} />
                   </div>
                   <div className="result-name">{f.name}</div>
                   <div className="result-sub">{f.remarks || f.siteName}</div>
@@ -111,7 +111,12 @@ export function Library(): JSX.Element {
                   to={`/play/${encodeURIComponent(item.siteId)}/${encodeURIComponent(item.vodId)}/${item.lineIndex}/${item.epIndex}`}
                 >
                   <div className="history-poster">
-                    <Poster src={item.pic || group.pic} name={group.name} />
+                    <Poster
+                      src={item.pic || group.pic}
+                      name={group.name}
+                      siteId={item.siteId}
+                      vodId={item.vodId}
+                    />
                   </div>
                   <div className="history-body">
                     <div className="history-name">{group.name}</div>

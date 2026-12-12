@@ -29,10 +29,13 @@ interface Store {
 }
 
 const TTL = 12 * 3600_000
-/** 只用片子最全的几个站：关键词请求量按站数线性涨，第四站开始收益很小 */
-const SCAN_SITES = 3
-/** 一次调用扫几个关键词 */
-const BATCH = 8
+/**
+ * 扫几个站：关键词请求量按站数线性涨，但只扫三个站会漏不少冷门片
+ * （同一个词，A 站只有前 10 条，B 站有另一批），五个站刚好覆盖到能用的站。
+ */
+const SCAN_SITES = 4
+/** 一次调用扫几个关键词（4 站 × 6 词 = 24 个并发请求，站点扛得住，单轮也不会太久） */
+const BATCH = 6
 
 let db: Store | null = null
 let saveTimer: NodeJS.Timeout | undefined
@@ -76,16 +79,28 @@ function dedupe(list: Vod[]): Vod[] {
   return [...merged.values()]
 }
 
-/** 单次请求硬超时：慢站挂住也不能拖住整批 */
-function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))])
+/** 单次请求硬超时：慢站挂住也不能拖住整批。返回 null 表示这个站这次没响应 */
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T | null): Promise<T | null> {
+  return Promise.race([
+    p.catch(() => fallback),
+    new Promise<T | null>((r) => setTimeout(() => r(null), ms))
+  ])
+}
+
+/** 这一轮没响应的站：后面几轮就别再浪费并发在它身上 */
+const deadSites = new Set<string>()
+
+function pickSites(): { id: string; name: string; api: string }[] {
+  const all = activeSites()
+  const alive = all.filter((s) => !deadSites.has(s.id))
+  // 活着的不够就退回全量，别把自己饿死
+  return (alive.length >= 2 ? alive : all).slice(0, SCAN_SITES)
 }
 
 interface ScanState {
   owner: Owner
   cursor: number
   keywords: string[]
-  sites: { id: string; name: string; api: string }[]
   items: Vod[]
   seen: Set<string>
   busy: boolean
@@ -101,7 +116,6 @@ function stateOf(owner: Owner): ScanState {
     owner,
     cursor: 0,
     keywords,
-    sites: activeSites().slice(0, SCAN_SITES),
     items: [],
     seen: new Set(),
     busy: false
@@ -116,12 +130,15 @@ async function bite(st: ScanState): Promise<void> {
   st.busy = true
   const slice = st.keywords.slice(st.cursor, st.cursor + BATCH)
   st.cursor += slice.length
+  const sites = pickSites()
   try {
     await Promise.all(
       slice.flatMap((kw) =>
-        st.sites.map(async (site) => {
+        sites.map(async (site) => {
           const got = await withTimeout(searchSite(site, kw, 5000), 7000, [] as Vod[])
-          for (const v of got) {
+          // 整站没响应（null）记一笔，下一轮不再占并发
+          if (got === null) deadSites.add(site.id)
+          for (const v of got ?? []) {
             if (v.ip) continue
             const tag = ipTagOf(v.name, v.year, v.typeName)
             if (!tag || tag.owner !== st.owner) continue

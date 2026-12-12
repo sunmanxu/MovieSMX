@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { imgUrl } from '@/lib/img'
 import { metaKeyOf } from '@/lib/rating'
+import { altPics } from '@/lib/picFix'
 import { touchRating, useStore } from '@/store'
 
 interface Props {
@@ -10,21 +11,35 @@ interface Props {
   year?: string
   /** 别名：英文原名藏在里面，烂番茄靠它搜 */
   sub?: string
+  /** 补图要用的定位（同一部片别的站通常还有图） */
+  siteId?: string
+  vodId?: string
   className?: string
   /** 关掉就不显示豆瓣/烂番茄角标（播放页里的小图不需要） */
   noBadge?: boolean
 }
+
+const isHttp = (u: string): boolean => /^https?:\/\//i.test(u)
 
 /**
  * 海报：图挂了就退化成首字占位，不留一片空白。
  *
  * 这里不用原生 loading="lazy"（它只在快进屏幕时才开始下载，一滚就得等），
  * 改成自己提前 1000px 预取封面 + 评分：滚动到的时候图已经在磁盘缓存里了。
+ *
+ * 取图是一条链：本地缓存 → 原图直连 → 同片别站的海报 → 首字占位。
+ * 加中间那两级是因为主进程偶尔拿不到某张图（图床针对 UA/超时），
+ * 而渲染进程直连往往能拿到；实在不行还有别的站的图。
  */
-export function Poster({ src, name, year, sub, className, noBadge }: Props): JSX.Element {
+export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge }: Props): JSX.Element {
   const [broken, setBroken] = useState(false)
   const [near, setNear] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  /** 同片别站的海报，原图彻底废了才用 */
+  const [alts, setAlts] = useState<string[]>([])
+  /** 当前试到链路第几级 */
+  const [idx, setIdx] = useState(0)
+  const askedAlt = useRef(false)
   const box = useRef<HTMLDivElement>(null)
   const key = year !== undefined ? metaKeyOf(name, year) : ''
   const rating = useStore((s) => (key ? s.ratings[key] : undefined))
@@ -56,22 +71,57 @@ export function Poster({ src, name, year, sub, className, noBadge }: Props): JSX
     void touchRating(name, year ?? '', sub ?? '')
   }, [near, noBadge, name, year, sub])
 
-  const show = Boolean(src) && !broken
+  // 链路：缓存版原图 → 直连原图 → 别站海报（走缓存）
+  const chain: string[] = []
+  if (src) {
+    chain.push(imgUrl(src))
+    if (isHttp(src)) chain.push(src)
+  }
+  for (const a of alts) chain.push(imgUrl(a))
+  const finalSrc = chain[idx] ?? ''
+
+  /** 往下退一级：链走完了再去捞别站海报，最后才认输显示首字 */
+  const stepDown = useCallback((): void => {
+    setLoaded(false)
+    if (idx + 1 < chain.length) {
+      setIdx(idx + 1)
+      return
+    }
+    if (!askedAlt.current && siteId && vodId) {
+      askedAlt.current = true
+      void altPics(name, siteId, vodId).then((list) => {
+        if (list.length) setAlts(list)
+        else setBroken(true)
+      })
+      return
+    }
+    setBroken(true)
+  }, [idx, chain.length, name, siteId, vodId])
+
+  // 地址有时候既不 load 也不 error（图床把请求挂住），光靠 onError 会留一块空白。
+  // 给 6 秒，再不出图就往下退一级。
+  useEffect(() => {
+    if (!near || loaded || broken || !finalSrc) return
+    const t = window.setTimeout(() => stepDown(), 6000)
+    return () => window.clearTimeout(t)
+  }, [near, loaded, broken, finalSrc, stepDown])
+
+  const show = !broken && Boolean(finalSrc)
   return (
     <div className={`poster${className ? ` ${className}` : ''}`} ref={box}>
+      {/* 占位常驻在最底层：图没到位时它顶着，图淡入后自然盖住 */}
+      <span className="poster-ph">{name.slice(0, 1)}</span>
       {show && near ? (
         <img
           className={loaded ? 'in' : ''}
-          src={imgUrl(src)}
+          src={finalSrc}
           alt={name}
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setLoaded(true)}
-          onError={() => setBroken(true)}
+          onError={() => stepDown()}
         />
-      ) : (
-        <span className="poster-ph">{name.slice(0, 1)}</span>
-      )}
+      ) : null}
       {!noBadge && rating?.douban ? (
         <span className="badge-douban" title={`豆瓣 ${rating.douban} 分`}>
           <span className="bd-num">{rating.douban.toFixed(1)}</span>

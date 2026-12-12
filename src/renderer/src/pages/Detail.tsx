@@ -120,7 +120,9 @@ export function Detail(): JSX.Element {
   }
 
   const playFrom = (li: number, ep: number): void => {
-    navigate(`/play/${encodeURIComponent(siteId)}/${encodeURIComponent(vodId)}/${li}/${ep}`)
+    // 带上片名：万一这个源进详情就挂了，播放页还能拿它去别的站找回这部片
+    const q = detail?.name ? `?n=${encodeURIComponent(detail.name)}` : ''
+    navigate(`/play/${encodeURIComponent(siteId)}/${encodeURIComponent(vodId)}/${li}/${ep}${q}`)
   }
 
   const intro = tidyText(db?.intro ?? '') || tidyText(detail.content)
@@ -140,7 +142,14 @@ export function Detail(): JSX.Element {
       </button>
 
       <div className="detail-hero">
-        <Poster src={db?.pic || detail.pic} name={detail.name} className="poster-detail" noBadge />
+        <Poster
+          src={db?.pic || detail.pic}
+          name={detail.name}
+          siteId={siteId}
+          vodId={vodId}
+          className="poster-detail"
+          noBadge
+        />
         <div className="detail-copy">
           <h1 className="detail-title">
             {detail.name}
@@ -262,7 +271,21 @@ export function Detail(): JSX.Element {
               <button type="button" className="btn btn-lg" onClick={() => setCmtOpen(true)}>
                 <Icon name="chat" size={16} /> 短评 {comments.length ? comments.length : ''}
               </button>
-            ) : null}
+            ) : (
+              // 豆瓣没匹配上（大多是没填登录 Cookie 被 403）：别把入口藏了，直接把人送到豆瓣
+              <button
+                type="button"
+                className="btn btn-lg"
+                title="豆瓣需要登录 Cookie 才能在本页显示短评，这里直接打开豆瓣"
+                onClick={() =>
+                  void window.api.openExternal(
+                    `https://www.douban.com/search?q=${encodeURIComponent(detail.name)}`
+                  )
+                }
+              >
+                <Icon name="chat" size={16} /> 豆瓣短评
+              </button>
+            )}
             <span className="muted fs-12">
               {metaLine([`${lines.length} 条线路`, `${line?.episodes.length ?? 0} 集`, detail.siteName])}
             </span>
@@ -330,7 +353,10 @@ export function Detail(): JSX.Element {
                 className="source-chip"
                 key={`${other.siteId}-${other.vodId}`}
                 onClick={() => {
-                  navigate(`/play/${encodeURIComponent(other.siteId)}/${encodeURIComponent(other.vodId)}/0/0`)
+                  const q = detail?.name ? `?n=${encodeURIComponent(detail.name)}` : ''
+                  navigate(
+                    `/play/${encodeURIComponent(other.siteId)}/${encodeURIComponent(other.vodId)}/0/0${q}`
+                  )
                 }}
               >
                 <span className="source-name">{other.siteName}</span>

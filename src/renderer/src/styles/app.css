@@ -654,6 +654,8 @@ a.section-more:hover {
 }
 
 .poster img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1532,42 +1534,43 @@ a.section-more:hover {
   padding: 0 7px;
 }
 
-/* 弹幕按钮：圆角方框 + 「弹」字，右下角压一枚小徽章 */
+/* 弹幕按钮：跟设置、画中画一个逻辑——没有底、没有框，只有字形和状态角标 */
 .art-video-player .art-control .mx-dm-ic {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 23px;
+  width: 20px;
   height: 21px;
-  border: 1.5px solid rgba(255, 255, 255, 0.42);
-  border-radius: 6.5px;
-  background: rgba(255, 255, 255, 0.055);
-  transition: background 160ms var(--ease), border-color 160ms var(--ease);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: color 160ms var(--ease), opacity 160ms var(--ease);
 }
 
 .art-video-player .art-control:hover .mx-dm-ic {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.62);
+  background: transparent;
+  border-color: transparent;
 }
 
 .art-video-player .art-control .mx-dm-ic > i {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-style: normal;
   font-weight: 600;
   line-height: 1;
+  letter-spacing: 0.2px;
 }
 
 .art-video-player .art-control .mx-dm-ic .mx-dm-flag {
   position: absolute;
-  right: -6.5px;
-  bottom: -5.5px;
+  right: -4px;
+  bottom: -3px;
   display: grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
+  width: 13.5px;
+  height: 13.5px;
   border-radius: 50%;
-  box-shadow: 0 0 0 1.5px rgba(12, 13, 16, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(12, 13, 16, 0.85);
   transition: background 160ms var(--ease), color 160ms var(--ease), transform 320ms var(--ease);
 }
 
@@ -1758,6 +1761,14 @@ a.section-more:hover {
 
 .player-error .pe-retry:hover {
   background: rgba(255, 255, 255, 0.22);
+}
+
+.player-error .pe-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: rgba(255, 228, 228, 0.75);
+  text-align: center;
 }
 
 .drawer {

@@ -1,6 +1,15 @@
 import { net, protocol } from 'electron'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { dataDir } from './store'
 
@@ -29,8 +38,8 @@ const MAX_FILES = 4000
  * 所以这里可以放开到 14 条并行；同一 host 仍会被网络栈自己排队，不会把图床打死。
  */
 const MAX_DL = 14
-/** 单张图最多等这么久，超了就放弃（图床会把请求挂住不返回） */
-const DL_TIMEOUT = 7000
+/** 图床有的一点就回，有的一直挂着，慢的要给足时间，不然好图会被误判成死图 */
+const DL_TIMEOUT = 12000
 
 let running = 0
 const waiters: (() => void)[] = []
@@ -46,11 +55,13 @@ function freeSlot(): void {
   if (next) next()
 }
 
+type Fetched =
+  | { ok: true; buf: Buffer; type: string }
+  /** hard=图床明确拒绝（4xx），soft=超时/网络抖动，过一会儿还值得再试 */
+  | { ok: false; hard: boolean }
+
 /** net.fetch 的 signal 在某些图床上不生效，这里用 race 兜底，保证一定按时退出（含读 body） */
-async function fetchImage(
-  remote: string,
-  referer: string | null
-): Promise<{ buf: Buffer; type: string } | null> {
+async function fetchImage(remote: string, referer: string | null): Promise<Fetched> {
   const ctl = new AbortController()
   let timer: NodeJS.Timeout | undefined
   const headers: Record<string, string> = {
@@ -58,23 +69,24 @@ async function fetchImage(
     accept: 'image/avif,image/webp,image/apng,image/png,image/*,*/*;q=0.8'
   }
   if (referer) headers['referer'] = referer
-  const work = (async (): Promise<{ buf: Buffer; type: string } | null> => {
+  const work = (async (): Promise<Fetched> => {
     const res = await net.fetch(remote, { headers, signal: ctl.signal })
-    if (!res.ok) return null
+    if (!res.ok) return { ok: false, hard: res.status >= 400 && res.status < 500 }
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     const buf = Buffer.from(await res.arrayBuffer())
-    return buf.length ? { buf, type } : null
+    if (!buf.length) return { ok: false, hard: true }
+    return { ok: true, buf, type }
   })()
-  const guard = new Promise<null>((resolve) => {
+  const guard = new Promise<Fetched>((resolve) => {
     timer = setTimeout(() => {
       ctl.abort()
-      resolve(null)
+      resolve({ ok: false, hard: false })
     }, DL_TIMEOUT)
   })
   try {
     return await Promise.race([work, guard])
   } catch {
-    return null
+    return { ok: false, hard: false }
   } finally {
     if (timer) clearTimeout(timer)
   }
@@ -105,6 +117,7 @@ function cachedPath(remote: string): string | null {
 /** 缓存太多会吃盘，超过上限按最旧的清掉一半 */
 function prune(): void {
   try {
+    const keep = pinned()
     const files = readdirSync(cacheDir()).map((name) => {
       const full = join(cacheDir(), name)
       let at = 0
@@ -113,13 +126,18 @@ function prune(): void {
       } catch {
         /* ignore */
       }
-      return { full, at }
+      return { full, name, at }
     })
     if (files.length <= MAX_FILES) return
     files.sort((a, b) => a.at - b.at)
-    for (const f of files.slice(0, files.length - MAX_FILES)) {
+    let budget = files.length - MAX_FILES
+    for (const f of files) {
+      if (budget <= 0) break
+      // 漫威 / DC 的海报钉住：片子基本不变，删了下次还得重下
+      if (keep.has(f.name.replace(/\.[^.]+$/, ''))) continue
       try {
         unlinkSync(f.full)
+        budget--
       } catch {
         /* ignore */
       }
@@ -127,6 +145,27 @@ function prune(): void {
   } catch {
     /* ignore */
   }
+}
+
+/**
+ * 哪些封面不能删：漫威 / DC 分类池里的海报。
+ * 这些片子一年也变不了几张，留着就是永久本地缓存，再进分类零网络。
+ */
+function pinned(): Set<string> {
+  const out = new Set<string>()
+  try {
+    const raw = readFileSync(join(dataDir(), 'ip-cache.json'), 'utf8')
+    const db = JSON.parse(raw) as Record<string, { items?: { pic?: string }[] }>
+    for (const pool of Object.values(db ?? {})) {
+      for (const v of pool?.items ?? []) {
+        const pic = String(v?.pic ?? '')
+        if (/^https?:\/\//i.test(pic)) out.add(hashOf(pic))
+      }
+    }
+  } catch {
+    /* 还没扫过 IP 分类就没有 pin */
+  }
+  return out
 }
 
 function imageResponse(body: Buffer, type: string): Response {
@@ -165,17 +204,32 @@ export function installImageCache(): void {
       try {
         const ext = hit.slice(hit.lastIndexOf('.') + 1)
         const type = Object.keys(MIME).find((k) => MIME[k] === ext) ?? 'image/jpeg'
-        return imageResponse(readFileSync(hit), type)
+        const body = readFileSync(hit)
+        // 摸一下 mtime：常看的图别因为「最久没访问」被清掉
+        try {
+          const now = new Date()
+          utimesSync(hit, now, now)
+        } catch {
+          /* ignore */
+        }
+        return imageResponse(body, type)
       } catch {
         /* 读坏了就重新下 */
       }
     }
 
-    // 刚确认挂掉的图，一天内别再等它（死图床会把请求拖到超时）
+    // 刚确认挂掉的图先别再等它（死图床会把请求拖到超时）。
+    // 但「挂」分两种：图床明确拒绝（404/403）才值得记一天，
+    // 超时/网络抖动往往一分钟后就恢复了，只记 90 秒，否则一张图会被误判锁死一整天。
     const failMark = join(cacheDir(), `${hashOf(remote)}.fail`)
     try {
-      if (existsSync(failMark) && Date.now() - statSync(failMark).mtimeMs < 86400_000) {
-        return new Response('cached miss', { status: 404 })
+      if (existsSync(failMark)) {
+        const info = readFileSync(failMark, 'utf8')
+        const hard = info.includes('hard')
+        const ttl = hard ? 86400_000 : 90_000
+        if (Date.now() - statSync(failMark).mtimeMs < ttl) {
+          return new Response('cached miss', { status: 404 })
+        }
       }
     } catch {
       /* ignore */
@@ -191,11 +245,13 @@ export function installImageCache(): void {
     }
 
     await takeSlot()
+    let hard = false
     try {
       for (const ref of tries) {
         const t0 = Date.now()
         const got = await fetchImage(remote, ref)
-        if (!got) {
+        if (!got.ok) {
+          if (got.hard) hard = true
           // 超时说明图床就是慢/死，换 referer 也一样慢，直接判死省时间
           if (Date.now() - t0 > 3000) break
           continue
@@ -214,9 +270,9 @@ export function installImageCache(): void {
     } finally {
       freeSlot()
     }
-    // 所有尝试都失败：留个记号，24 小时内不再重试
+    // 所有尝试都失败：留个记号（硬失败记一天，软失败 90 秒后再给机会）
     try {
-      writeFileSync(failMark, String(Date.now()))
+      writeFileSync(failMark, `${Date.now()} ${hard ? 'hard' : 'soft'}`)
     } catch {
       /* ignore */
     }

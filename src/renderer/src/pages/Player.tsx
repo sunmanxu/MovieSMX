@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import Artplayer from 'artplayer'
 import Hls from 'hls.js'
 import type { DanmakuResult, PlayPayload, Vod } from '@shared/types'
@@ -179,6 +179,8 @@ export function Player(): JSX.Element {
   const lineIndex = Number(line) || 0
   const epIndex = Number(ep) || 0
   const navigate = useNavigate()
+  /** 片名可以从 URL 带过来：源站整个挂了也有名字去别的站找 */
+  const nameFromUrl = new URLSearchParams(useLocation().search).get('n') ?? ''
 
   const history = useStore((s) => s.history)
   const settings = useStore((s) => s.settings)
@@ -193,12 +195,16 @@ export function Player(): JSX.Element {
   const [error, setError] = useState('')
   const [retryTick, setRetryTick] = useState(0)
   const [hint, setHint] = useState('')
+  /** 自动换源时给 loading 页一句人话，别让人对着黑屏猜 */
+  const [swapNote, setSwapNote] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [tab, setTab] = useState<'ep' | 'src'>('ep')
   const [dmPanel, setDmPanel] = useState(false)
   const [dmTab, setDmTab] = useState<'look' | 'play'>('look')
   const [miniOn, setMiniOn] = useState(false)
 
+  /** 起播看门狗：12 秒没画面就换源 */
+  const watchdogRef = useRef(0)
   const stageRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
   const lastSaveRef = useRef(0)
@@ -263,6 +269,68 @@ export function Player(): JSX.Element {
     return null
   }, [history, siteId, vodId, lineIndex, epIndex])
 
+  /* ---------------- 自动换源 ----------------
+   * 片源挂着不动是最难受的体验：进来先黑屏、等半天、再手动点重试、再手动去「换片源」。
+   * 这里改成播不了就自己往后找：本机已经知道哪些站有这部片（others），
+   * 逐个试过去，全部试完才把错误摆到脸上。
+   */
+  const triedRef = useRef<Set<string>>(new Set())
+  const swapLock = useRef(false)
+  /** 换源前记下播到第几秒，新源接着播 */
+  const carryRef = useRef(0)
+  const swapMeta = useRef({
+    others: [] as Vod[],
+    siteId,
+    vodId,
+    lineIndex,
+    epIndex,
+    name: '',
+    navigate
+  })
+  swapMeta.current = {
+    others,
+    siteId,
+    vodId,
+    lineIndex,
+    epIndex,
+    name: detail?.name ?? saved?.name ?? nameFromUrl,
+    navigate
+  }
+
+  const tryAutoSwap = async (reason: string): Promise<boolean> => {
+    if (swapLock.current) return false
+    const m = swapMeta.current
+    swapLock.current = true
+    triedRef.current.add(m.siteId)
+    try {
+      carryRef.current = Math.floor(artRef.current?.currentTime ?? 0)
+      let list = m.others
+      // 详情都没拿到（站整个挂了）时 others 是空的，这里拿历史里的片名现查一遍
+      if (!list.length && m.name) {
+        try {
+          list = await window.api.others(m.siteId, m.vodId, m.name)
+        } catch {
+          list = []
+        }
+      }
+      const cand = list.find((o) => !triedRef.current.has(o.siteId))
+      if (!cand) return false
+      triedRef.current.add(cand.siteId)
+      setError('')
+      setSwapNote(`${reason}，正在自动切到「${cand.siteName || cand.siteId}」`)
+      const q = m.name ? `?n=${encodeURIComponent(m.name)}` : ''
+      m.navigate(
+        `/play/${encodeURIComponent(cand.siteId)}/${encodeURIComponent(cand.vodId)}/${m.lineIndex}/${m.epIndex}${q}`,
+        { replace: true }
+      )
+      return true
+    } catch {
+      return false
+    } finally {
+      swapLock.current = false
+    }
+  }
+
   /* 取详情 + 同名片源 */
   useEffect(() => {
     let alive = true
@@ -279,7 +347,11 @@ export function Player(): JSX.Element {
       .then((p) => {
         if (!alive) return
         setPayload(p)
-        if (p.error) setError(p.error)
+        if (p.error) {
+          void tryAutoSwap(p.error).then((swapped) => {
+            if (!swapped && alive) setError(p.error ?? '片源没响应')
+          })
+        }
         if (p.detail?.name) {
           void window.api.others(siteId, vodId, p.detail.name).then((list) => {
             if (alive) setOthers(list)
@@ -287,7 +359,11 @@ export function Player(): JSX.Element {
         }
       })
       .catch((e: Error) => {
-        if (alive) setError(e.message || '片源没响应')
+        if (!alive) return
+        const msg = e.message || '片源没响应'
+        void tryAutoSwap(msg).then((swapped) => {
+          if (!swapped && alive) setError(msg)
+        })
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -420,8 +496,9 @@ export function Player(): JSX.Element {
   }, [siteId, vodId, lineIndex, epIndex])
 
   useEffect(() => {
-    if (!art || !saved || seekedRef.current) return
-    const pos = saved.position
+    if (!art || seekedRef.current) return
+    // 有历史就用历史进度；刚换过源没有历史，就接着上一个源播到的位置
+    const pos = saved?.position || carryRef.current
     if (!pos || pos <= 5) return
     const trySeek = (): boolean => {
       const d = art.video.duration
@@ -429,6 +506,7 @@ export function Player(): JSX.Element {
       if (pos >= d - 15) return true // 已经看到尾巴了，从头放
       art.currentTime = pos
       seekedRef.current = true
+      carryRef.current = 0
       setHint(`已从 ${fmtTime(pos)} 继续播放`)
       window.setTimeout(() => setHint(''), 4000)
       return true
@@ -453,6 +531,7 @@ export function Player(): JSX.Element {
     let art: Artplayer | null = null
     setError('')
     setHint('')
+    setSwapNote('')
 
     const referer = (() => {
       const api = payload?.siteApi ?? ''
@@ -573,7 +652,11 @@ export function Player(): JSX.Element {
 
       art.on('video:timeupdate', () => save())
       art.on('video:pause', () => save(true))
-      art.on('video:error', () => setError('视频加载失败：地址可能失效、需要 Referer，或者需要解析接口'))
+      art.on('video:error', () => {
+        void tryAutoSwap('本集视频加载失败').then((swapped) => {
+          if (!swapped) setError('视频加载失败：地址可能失效、需要 Referer，或者需要解析接口')
+        })
+      })
       art.on('volumeChange', () => {
         try {
           localStorage.setItem('smx.volume', String(art?.volume ?? 0.8))
@@ -590,6 +673,33 @@ export function Player(): JSX.Element {
           }, 2000)
         }
       })
+
+      /*
+       * 最难处理的一种「卡」不是报错，是一直转圈：
+       * 地址解析出来了、播放器也挂上了，但读不出数据，界面就永远停在加载动画上。
+       * 给它 12 秒，还没有一帧画面就换下一个源。
+       */
+      const stopWatchdog = (): void => {
+        if (watchdogRef.current) {
+          window.clearTimeout(watchdogRef.current)
+          watchdogRef.current = 0
+        }
+      }
+      const armWatchdog = (): void => {
+        stopWatchdog()
+        watchdogRef.current = window.setTimeout(() => {
+          watchdogRef.current = 0
+          const v = art?.video
+          if (!v || v.readyState >= 3 || v.currentTime > 0.5) return
+          void tryAutoSwap('片源一直转圈出不来画面').then((swapped) => {
+            if (!swapped && alive) setError('这个源一直加载不出画面，换个片源试试')
+          })
+        }, 12000)
+      }
+      art.on('video:playing', stopWatchdog)
+      art.on('video:canplay', stopWatchdog)
+      art.on('video:timeupdate', stopWatchdog)
+      armWatchdog()
     }
 
     window.api
@@ -597,14 +707,26 @@ export function Player(): JSX.Element {
       .then((r) => {
         if (!alive) return
         if (r.ok && r.url) mount(r.url)
-        else setError(r.error ?? '这个地址没能解析出可播地址')
+        else {
+          const msg = r.error ?? '这个地址没能解析出可播地址'
+          void tryAutoSwap(msg).then((swapped) => {
+            if (!swapped && alive) setError(msg)
+          })
+        }
       })
       .catch((err: Error) => {
-        if (alive) setError(err.message)
+        if (!alive) return
+        void tryAutoSwap(err.message || '播放地址解析失败').then((swapped) => {
+          if (!swapped && alive) setError(err.message)
+        })
       })
 
     return () => {
       alive = false
+      if (watchdogRef.current) {
+        window.clearTimeout(watchdogRef.current)
+        watchdogRef.current = 0
+      }
       save(true)
       artRef.current = null
       setArt(null)
@@ -622,7 +744,9 @@ export function Player(): JSX.Element {
   if (loading && !payload) {
     return (
       <div className="player-page">
-        <div className="notice">正在准备播放…</div>
+        <div className="notice">
+          <span className="spin" /> {swapNote || '正在准备播放…'}
+        </div>
       </div>
     )
   }
@@ -754,10 +878,33 @@ export function Player(): JSX.Element {
         <div className="player-error">
           <span className="pe-row">
             <span>{error}</span>
-            <button type="button" className="pe-retry" onClick={() => setRetryTick((n) => n + 1)}>
+            <button
+              type="button"
+              className="pe-retry"
+              onClick={() => {
+                // 手动重试等于把自动换源的次数重新算一遍
+                triedRef.current.clear()
+                setRetryTick((n) => n + 1)
+              }}
+            >
               重试
             </button>
+            {others.length > 1 ? (
+              <button
+                type="button"
+                className="pe-retry"
+                onClick={() => {
+                  setTab('src')
+                  setDrawer(true)
+                }}
+              >
+                换片源
+              </button>
+            ) : null}
           </span>
+          {triedRef.current.size > 1 ? (
+            <span className="pe-note">已经自动试过 {triedRef.current.size} 个片源</span>
+          ) : null}
         </div>
       ) : null}
 

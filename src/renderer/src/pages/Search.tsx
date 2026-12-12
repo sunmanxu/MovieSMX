@@ -86,7 +86,14 @@ export function Search(): JSX.Element {
               to={`/detail/${encodeURIComponent(first.siteId)}/${encodeURIComponent(first.vodId)}`}
             >
               <div className="result-poster">
-                <Poster src={bundle.pic} name={bundle.name} year={bundle.year} sub={(bundle as { sub?: string }).sub} />
+                <Poster
+                  src={bundle.pic}
+                  name={bundle.name}
+                  year={bundle.year}
+                  sub={(bundle as { sub?: string }).sub}
+                  siteId={first.siteId}
+                  vodId={first.vodId}
+                />
                 {bundle.items.length > 1 ? (
                   <span className="result-badge">{bundle.items.length} 个源</span>
                 ) : null}

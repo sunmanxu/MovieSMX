@@ -16,7 +16,11 @@ const UA_PC =
 const UA_MOBILE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
-const TTL = 30 * 86400_000
+/**
+ * 影片资料半年内直接读缓存：评分/简介/短评基本不会变，
+ * 每次过期都去豆瓣重抓既慢又容易被 403，没必要。
+ */
+const TTL = 180 * 86400_000
 const MAX_ENTRIES = 6000
 
 interface Store {
@@ -405,9 +409,12 @@ function enQueries(name: string, sub: string): string[] {
     if (!/\s/.test(t) && /^[a-z]{12,}$/.test(t)) return
     out.push(t)
   }
+  // 按分号切开是理想情况；采集站经常直接空格串起来，英文原名就埋在中间
   for (const part of sub.split(/\s*[/|｜]\s*/)) push(part)
+  for (const m of sub.match(/[A-Za-z][A-Za-z0-9'&!.:\-, ]{2,}/g) ?? []) push(m)
+  for (const m of name.match(/[A-Za-z][A-Za-z0-9'&!.:\-, ]{2,}/g) ?? []) push(m)
   push(name)
-  const uniq = [...new Set(out)]
+  const uniq = [...new Set(out.map((s) => s.replace(/[,.\-:]+$/, '').trim()).filter(Boolean))]
   // 越像正式英文片名（词多、有大写开头）越靠前
   const rank = (s: string): number => s.split(' ').length * 10 + (/^[A-Z]/.test(s) ? 5 : 0)
   return uniq.sort((a, b) => rank(b) - rank(a)).slice(0, 3)
