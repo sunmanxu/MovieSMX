@@ -1938,9 +1938,13 @@ a.section-more:hover {
   }
 }
 
-/* 已经在放了就别再挡个转圈（HLS 常停在 readyState 2，Artplayer 会一直转） */
-.art-video-player.mx-playing.art-loading-show .art-loading {
-  display: none;
+/*
+ * 播放器自带的大转圈一律不显示：中间已经有起播浮层那张卡片（左上角一圈在转），
+ * 两个圈叠在一起又重又丑。
+ */
+.art-video-player .art-loading,
+.art-video-player .art-loading-show .art-loading {
+  display: none !important;
 }
 
 /* ------------------------------------------------------------------ 直播 */
@@ -4170,5 +4174,24 @@ a.section-more:hover {
   .sl-list,
   .sl-foot {
     display: none;
+  }
+}
+
+/* 切栏计数 + 列表淡入，让「看过 / 想看」之间的切换看得出来 */
+.seg button .seg-n {
+  margin-left: 5px;
+  font-size: 10.5px;
+  opacity: 0.62;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-grid {
+  animation: db-in 200ms var(--ease);
+}
+
+@keyframes db-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
 }

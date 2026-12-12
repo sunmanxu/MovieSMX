@@ -191,7 +191,6 @@ export function Player(): JSX.Element {
   const [others, setOthers] = useState<Vod[]>([])
   const [art, setArt] = useState<Artplayer | null>(null)
   const [dm, setDm] = useState<DanmakuResult | null>(null)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [retryTick, setRetryTick] = useState(0)
   const [hint, setHint] = useState('')
@@ -338,7 +337,6 @@ export function Player(): JSX.Element {
   /* 取详情 + 同名片源 */
   useEffect(() => {
     let alive = true
-    setLoading(true)
     setPayload(null)
     setOthers([])
     setDm(null)
@@ -368,9 +366,6 @@ export function Player(): JSX.Element {
         void tryAutoSwap(msg).then((swapped) => {
           if (!swapped && alive) setError(msg)
         })
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
       })
     return () => {
       alive = false
@@ -839,15 +834,20 @@ export function Player(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episode?.url])
 
-  if (loading && !payload) {
-    return (
-      <div className="player-page">
-        <div className="notice">
-          <span className="spin" /> {swapNote || '正在准备播放…'}
-        </div>
-      </div>
-    )
-  }
+  /*
+   * 还在等详情（从继续观看点进来就是这条路）也照样是播放页的样子，
+   * 只在中间摆一张小卡片；不再整页丢一句「正在准备播放…」。
+   */
+  const preparing = !started && !error && (!payload || Boolean(episode))
+  const loadTitle = swapNote || (payload ? '正在加载此片源…' : '正在准备播放…')
+  const loadSub = [
+    detail?.siteName,
+    episode?.name,
+    !payload ? nameFromUrl : '',
+    waited >= 3 ? `已等 ${waited} 秒` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div className="player-page">
@@ -857,18 +857,14 @@ export function Player(): JSX.Element {
        * 起播浮层：解析完地址、播放器挂上了，但还没出画面的那几秒原来是纯黑的。
        * 盖一张小卡片说清楚在等哪个源、等了几秒，顺手把别的线路/站点摆出来。
        */}
-      {payload && episode && !started && !error ? (
+      {preparing ? (
         <div className="stage-load">
           <div className="sl-card">
             <div className="sl-head">
               <span className="sl-spin" />
               <div className="sl-text">
-                <div className="sl-title">{swapNote || '正在加载此片源…'}</div>
-                <div className="sl-sub">
-                  {[detail?.siteName, episode.name, waited >= 3 ? `已等 ${waited} 秒` : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </div>
+                <div className="sl-title">{loadTitle}</div>
+                <div className="sl-sub">{loadSub}</div>
               </div>
             </div>
             {quickSources.length ? (
@@ -884,7 +880,7 @@ export function Player(): JSX.Element {
                 </div>
               </>
             ) : null}
-            <div className="sl-foot">太久没画面会自动换源，不用退出去重新找片</div>
+            {payload ? <div className="sl-foot">太久没画面会自动换源，不用退出去重新找片</div> : null}
           </div>
         </div>
       ) : null}
@@ -905,7 +901,7 @@ export function Player(): JSX.Element {
           <Icon name="left" size={20} />
         </button>
         <div className="player-title">
-          <span className="pt-name">{detail?.name ?? (error ? '加载失败' : '加载中')}</span>
+          <span className="pt-name">{detail?.name ?? nameFromUrl ?? (error ? '加载失败' : '加载中')}</span>
           <span className="pt-sub">{episode?.name ?? ''}</span>
         </div>
       </div>

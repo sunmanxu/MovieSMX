@@ -39,13 +39,11 @@ export function Douban(): JSX.Element {
     }))
   }, [])
 
-  // 两栏串行拉：同时打两次豆瓣接口容易被限流，回来一个是一个
+  // 两栏串行拉：第一次真去豆瓣敲一次门，第二次是内存里分桶，几毫秒就回来
   useEffect(() => {
     let alive = true
     void (async () => {
       await load('done')
-      if (!alive) return
-      await new Promise((r) => window.setTimeout(r, 350))
       if (alive) await load('wish')
     })()
     return () => {
@@ -54,6 +52,12 @@ export function Douban(): JSX.Element {
   }, [load])
 
   const cur = data[tab]
+
+  /** 切栏：列表整块重挂（带淡入），顺手回到顶部，别让人以为没变 */
+  const pickTab = (k: Status): void => {
+    setTab(k)
+    document.querySelector('.app-content')?.scrollTo({ top: 0 })
+  }
 
   /** 从一堆同名候选里挑最像的那部：先同年同名，再同名；loose 时才允许兜底取第一个 */
   const pick = (list: VodBundle[], it: DoubanInterest, loose: boolean): Vod | null => {
@@ -131,16 +135,20 @@ export function Douban(): JSX.Element {
             看过 {data.done.total || data.done.items.length} · 想看 {data.wish.total || data.wish.items.length}
           </span>
           <div className="seg seg-sm" role="group" aria-label="片单">
-            {TABS.map((t) => (
-              <button
-                type="button"
-                key={t.key}
-                className={tab === t.key ? 'on' : ''}
-                onClick={() => setTab(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
+            {TABS.map((t) => {
+              const n = data[t.key].total || data[t.key].items.length
+              return (
+                <button
+                  type="button"
+                  key={t.key}
+                  className={tab === t.key ? 'on' : ''}
+                  onClick={() => pickTab(t.key)}
+                >
+                  {t.label}
+                  {n > 0 ? <span className="seg-n">{n}</span> : null}
+                </button>
+              )
+            })}
           </div>
           <button
             type="button"
@@ -185,7 +193,7 @@ export function Douban(): JSX.Element {
       ) : null}
 
       {cur.items.length ? (
-        <div className="db-grid">
+        <div className="db-grid" key={tab}>
           {cur.items.map((it) => (
             <button
               type="button"
