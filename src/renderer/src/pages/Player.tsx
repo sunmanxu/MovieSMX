@@ -234,29 +234,59 @@ export function Player(): JSX.Element {
   }
 
   /*
-   * 鼠标停一会儿就只留画面：左上角返回键和剧集名、右上角置顶/最小化/最大化/关闭
-   * 一起淡出，跟 Artplayer 底部控制条同步；动一下鼠标立刻回来。
+   * 鼠标停一会儿就只留画面：上边（返回键、剧集名、置顶/最小化/最大化/关闭）和下边
+   * （播放、下一集、弹幕、设置这些）必须同一帧一起走，所以两边的计时都收在这儿一份。
+   * 鼠标压在控制条或顶栏上就不收，免得正要按的那一下没了。
    */
   useEffect(() => {
     let timer = 0
+    let lastX = -1
+    let lastY = -1
     const IDLE = 2800
-    const wake = (): void => {
+    const overUi = (): boolean => {
+      if (lastX < 0) return false
+      const el = document.elementFromPoint(lastX, lastY)
+      return Boolean(
+        el?.closest('.art-bottom, .player-top, .win-bar, .art-settings, .art-contextmenus, .dmx-panel, .drawer')
+      )
+    }
+    const hide = (): void => {
+      const v = document.querySelector('video')
+      // 手还在按钮上、或者正暂停着，就先不收
+      if ((v && v.paused) || overUi()) {
+        timer = window.setTimeout(hide, 800)
+        return
+      }
+      document.body.classList.add('mx-idle')
+    }
+    const wake = (e?: MouseEvent): void => {
+      if (e && e.clientX >= 0) {
+        lastX = e.clientX
+        lastY = e.clientY
+      }
       document.body.classList.remove('mx-idle')
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => document.body.classList.add('mx-idle'), IDLE)
+      timer = window.setTimeout(hide, IDLE)
     }
     wake()
-    window.addEventListener('mousemove', wake)
-    window.addEventListener('pointerdown', wake)
-    window.addEventListener('wheel', wake, { passive: true })
-    window.addEventListener('keydown', wake)
+    const onMove = (e: Event): void => wake(e as MouseEvent)
+    const onAny = (): void => wake()
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('pointerdown', onAny)
+    window.addEventListener('wheel', onAny, { passive: true })
+    window.addEventListener('keydown', onAny)
+    // 暂停/继续要立刻反映到界面：暂停就亮出来，继续再重新计时
+    document.addEventListener('play', onAny, true)
+    document.addEventListener('pause', onAny, true)
     return () => {
       window.clearTimeout(timer)
       document.body.classList.remove('mx-idle')
-      window.removeEventListener('mousemove', wake)
-      window.removeEventListener('pointerdown', wake)
-      window.removeEventListener('wheel', wake)
-      window.removeEventListener('keydown', wake)
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('pointerdown', onAny)
+      window.removeEventListener('wheel', onAny)
+      window.removeEventListener('keydown', onAny)
+      document.removeEventListener('play', onAny, true)
+      document.removeEventListener('pause', onAny, true)
     }
   }, [])
 

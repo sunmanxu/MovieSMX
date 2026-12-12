@@ -424,14 +424,30 @@ a {
   padding-right: 8px;
   z-index: 60;
   -webkit-app-region: no-drag;
-  transition: opacity 220ms var(--ease);
+  transition: opacity 200ms var(--ease);
 }
 
-/* 小窗里鼠标停住不动：剧集名、返回键、窗口按钮全淡出，只留画面 */
+/* 鼠标停住不动：剧集名、返回键、窗口按钮、播放器底部控制条同一帧一起淡出，只留画面 */
 body.mx-idle .player-top,
 body.mx-idle .win-bar {
   opacity: 0;
   pointer-events: none;
+}
+
+/*
+ * Artplayer 自己也会按它那 3 秒计时收控制条，跟上面的 2.8 秒差一点，
+ * 看着就是「先收上面、再收下面」。这里统一由 mx-idle 说了算：
+ * 不管 art-control-show / art-hover 在不在，idle 一律透明。
+ */
+body.mx-idle .art-video-player .art-bottom {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* 父级设 none 挡不住显式 auto 的子元素，控制条和进度条得单独关掉点击 */
+body.mx-idle .art-video-player .art-bottom .art-controls,
+body.mx-idle .art-video-player .art-bottom .art-progress {
+  pointer-events: none !important;
 }
 
 .win-btn {
@@ -1520,13 +1536,22 @@ a.section-more:hover {
   padding: 0 150px 0 10px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
   z-index: 50;
-  transition: opacity 220ms var(--ease);
+  /* 跟 Artplayer 的 --art-transition-duration: 0.2s 对齐，上下同一帧收完 */
+  transition: opacity 200ms var(--ease);
   -webkit-app-region: drag;
 }
 
 /* 播放页把窗口按钮压成跟播放器顶栏同高，别在画面上多一条「横杠」 */
 .app-player .win-bar {
   height: 52px;
+}
+
+/*
+ * 底部控制条自带的是 transition: all .2s ease，顶栏用的是 --ease（起步更快），
+ * 两条曲线不一样，收的时候看着就是「先上面、后下面」。换成同一条曲线。
+ */
+.art-video-player .art-bottom {
+  transition: opacity 200ms var(--ease) !important;
 }
 
 /* Artplayer 皮肤：底部一层淡渐变，进度条细圆角，图标别太小 */
