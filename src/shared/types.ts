@@ -378,9 +378,9 @@ export const IPC = {
   winCloseAnswer: 'win:close-answer',
   /** 鼠标侧键：上侧键=后退，下侧键=前进 */
   navMouse: 'nav:mouse',
-  winMini: 'win:mini',
-  winMiniChanged: 'win:mini-changed',
   winPin: 'win:pin',
+  /** 播放态：窗口最小尺寸放开到浮窗大小，退出播放再还原 */
+  winPlay: 'win:play',
   doubanLogin: 'douban:login',
   doubanInterests: 'douban:interests',
   openExternal: 'app:open-external'

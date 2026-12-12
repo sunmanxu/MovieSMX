@@ -701,6 +701,8 @@ a.section-more:hover {
   border-radius: 999px;
   color: var(--text-2);
   font-size: 12.5px;
+  /* 窄窗口里别让「电影 / 剧集」被挤成竖排 */
+  white-space: nowrap;
 }
 
 .seg button.on {
@@ -1322,6 +1324,33 @@ a.section-more:hover {
  */
 body:not(.mx-idle) .art-video-player .art-bottom {
   opacity: 1 !important;
+}
+
+/*
+ * 播放页窗口能被拖到 520 宽（原小窗那种尺寸），
+ * 默认 46px 一个控件会把全屏键挤出画面，窄一点时收成 40px、时间压缩。
+ */
+@media (max-width: 620px) {
+  .art-video-player .art-controls .art-control {
+    width: 38px !important;
+    min-width: 38px !important;
+    padding: 0 2px !important;
+  }
+
+  .art-video-player .art-controls .art-control-time {
+    width: 100px !important;
+    min-width: 100px !important;
+    font-size: 11.5px !important;
+  }
+
+  .art-video-player .art-control .mx-ctl {
+    gap: 4px;
+    padding: 0 2px;
+  }
+
+  .art-video-player .art-control .mx-ctl-txt {
+    font-size: 11.5px;
+  }
 }
 
 /* Artplayer 皮肤：底部一层淡渐变，进度条细圆角，图标别太小 */
@@ -2717,6 +2746,93 @@ body:not(.mx-idle) .art-video-player .art-bottom {
   .live-groups {
     width: 176px;
     flex-basis: 176px;
+  }
+}
+
+/*
+ * 窄窗口（窗口最小能拖到 640×400）：侧栏收成图标条，顶栏只留搜索和一个下载图标，
+ * 分类和排序改成上下两行——不这么干，字会被挤成一列一列的竖排。
+ */
+@media (max-width: 900px) {
+  .sidebar {
+    width: 60px;
+    flex: 0 0 60px;
+    padding: 10px 6px;
+  }
+
+  .brand-text,
+  .sidebar-foot,
+  .nav-item > span:not(.nav-count) {
+    display: none;
+  }
+
+  .sidebar-brand {
+    justify-content: center;
+    padding: 0 0 12px;
+  }
+
+  .nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .nav-item .nav-count {
+    position: absolute;
+    top: 1px;
+    right: 2px;
+    padding: 0 3px;
+    font-size: 9px;
+  }
+
+  .topbar {
+    padding-left: 14px;
+  }
+
+  .upd-btn span,
+  .ver-ok,
+  .ver-new {
+    display: none;
+  }
+
+  .search-box {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 110px;
+  }
+
+  .cat-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-left: -18px;
+    margin-right: -18px;
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .cat-tools {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .cat-sort-label,
+  .cat-count {
+    white-space: nowrap;
+  }
+
+  .page {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .vod-card {
+    width: 108px;
+    flex-basis: 108px;
+  }
+
+  .continue-card {
+    flex-basis: 230px;
   }
 }
 

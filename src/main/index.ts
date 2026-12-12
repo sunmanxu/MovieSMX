@@ -2,7 +2,7 @@ import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } from 'ele
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC } from '@shared/types'
-import { registerIpc, isMini } from './ipc'
+import { registerIpc, isPlayMode } from './ipc'
 import { installImageCache, registerImageScheme } from './covers'
 import { ensureDanmakuService } from './danmakuService'
 import { migrateOnce, repairLocalSubs, seedPreset, warmFeeds } from './service'
@@ -51,8 +51,8 @@ function winState(): JsonFile<WinState> {
 
 function saveBounds(): void {
   if (!win || win.isDestroyed() || win.isFullScreen()) return
-  // 小窗里那点尺寸不是用户想要的常态大小，别覆盖掉
-  if (isMini()) return
+  // 播放时拖成的小窗口不是常态尺寸，别写进配置
+  if (isPlayMode()) return
   const b = win.getNormalBounds()
   const maximized = win.isMaximized()
   winState().update((cur) => ({
@@ -156,11 +156,11 @@ function createWindow(): void {
     saved.x < 20000 &&
     saved.y < 20000
   win = new BrowserWindow({
-    width: Math.max(960, saved.width || 1280),
-    height: Math.max(620, saved.height || 800),
+    width: Math.max(640, saved.width || 1280),
+    height: Math.max(400, saved.height || 800),
     ...(onScreen ? { x: saved.x, y: saved.y } : {}),
-    minWidth: 960,
-    minHeight: 620,
+    minWidth: 640,
+    minHeight: 400,
     show: false,
     frame: false,
     backgroundColor: '#0b0d10',

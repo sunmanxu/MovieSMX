@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, shell } from 'electron'
+import { BrowserWindow, ipcMain, shell } from 'electron'
 import { IPC } from '@shared/types'
 import type { AppSettings, CatKey, FavoriteItem, HistoryItem, UpdateInfo } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
@@ -14,92 +14,57 @@ function stateOf(win: BrowserWindow): { maximized: boolean; fullScreen: boolean;
   return { maximized: win.isMaximized(), fullScreen: win.isFullScreen(), pinned }
 }
 
-/** 小窗模式的原始状态，非空表示现在就在小窗里 */
-let miniBackup: { bounds: Electron.Rectangle; maximized: boolean } | null = null
-
-/** 用户点的图钉：单独记，跟小窗的临时置顶分开 */
+/** 用户点的图钉：把整个窗口置顶在所有窗口之上（主界面也能用） */
 let pinned = false
 
-/**
- * 图钉：把整个窗口置顶在所有窗口之上（主界面也能用）。
- * 小窗模式下窗口天然置顶，取消图钉不会把小窗的置顶拆掉。
- */
 export function togglePin(win: BrowserWindow): boolean {
   if (win.isDestroyed()) return false
   pinned = !pinned
   if (pinned) {
     win.setAlwaysOnTop(true, 'screen-saver')
     win.moveTop()
-  } else if (!miniBackup) {
+  } else {
     win.setAlwaysOnTop(false)
   }
   win.webContents.send(IPC.winStateChanged, stateOf(win))
   return pinned
 }
 
-const BIG_MIN: [number, number] = [960, 620]
+/** 主页的最小尺寸：再小卡片和侧栏就挤成一团了 */
+const HOME_MIN: [number, number] = [640, 400]
+/** 播放页可以拉到这么小，够看清画面和控制条就行 */
+const PLAY_MIN: [number, number] = [520, 300]
 
 /**
- * 小窗模式：整个窗口缩到 16:9 的小块、贴右下角、永远置顶。
- * 再点一次（或离开播放页）恢复原位置、原大小、取消置顶。
+ * 播放态：进来时记下当前窗口大小，把最小尺寸放开到 PLAY_MIN，让人能拖成浮窗大小；
+ * 退出（返回键 / Esc）时恢复主页最小尺寸，并且把窗口还原成进来前的样子。
  */
-export function toggleMini(win: BrowserWindow): boolean {
-  if (win.isDestroyed()) return false
+let playBackup: { bounds: Electron.Rectangle; maximized: boolean } | null = null
 
-  if (miniBackup) {
-    const { bounds, maximized } = miniBackup
-    miniBackup = null
-    // 退出小窗别顺手把用户点的图钉也拆了
-    if (pinned) {
-      win.setAlwaysOnTop(true, 'screen-saver')
-      win.moveTop()
-    } else {
-      win.setAlwaysOnTop(false)
-    }
+export function isPlayMode(): boolean {
+  return playBackup !== null
+}
+
+export function enterPlayMode(win: BrowserWindow): void {
+  if (win.isDestroyed() || playBackup) return
+  playBackup = { bounds: win.getNormalBounds(), maximized: win.isMaximized() }
+  win.setMinimumSize(PLAY_MIN[0], PLAY_MIN[1])
+}
+
+export function exitPlayMode(win: BrowserWindow): void {
+  if (win.isDestroyed() || !playBackup) return
+  const { bounds, maximized } = playBackup
+  playBackup = null
+  win.setMinimumSize(HOME_MIN[0], HOME_MIN[1])
+  const cur = win.getBounds()
+  // 播放时拖小了才还原；人自己放大的就留给他，别硬拽回去
+  if (cur.width < HOME_MIN[0] || cur.height < HOME_MIN[1] || maximized) {
     if (maximized) {
-      win.setMinimumSize(BIG_MIN[0], BIG_MIN[1])
       win.maximize()
     } else {
-      win.setMinimumSize(BIG_MIN[0], BIG_MIN[1])
       win.setBounds(bounds)
     }
-    win.webContents.send(IPC.winMiniChanged, false)
-    return false
   }
-
-  const cur = win.getBounds()
-  miniBackup = { bounds: cur, maximized: win.isMaximized() }
-  if (win.isMaximized()) win.unmaximize()
-
-  const area = screen.getDisplayMatching(cur).workArea
-  const width = Math.min(760, Math.round(area.width * 0.42))
-  const height = Math.round((width * 9) / 16)
-  // 先放开最小尺寸限制，否则 setBounds 会被 960×620 顶回去
-  win.setResizable(true)
-  win.setMinimumSize(360, 200)
-  win.setBounds({
-    x: area.x + area.width - width - 18,
-    y: area.y + area.height - height - 18,
-    width,
-    height
-  })
-  // Windows 上默认的 floating 级别不生效，要显式给 screen-saver 才能真正置顶；  // setBounds 之后系统会重排 Z 序，等这一帧过去再挂一次
-  win.setAlwaysOnTop(true, 'screen-saver')
-  setTimeout(() => {
-    if (win.isDestroyed() || !miniBackup) return
-    win.setAlwaysOnTop(true, 'screen-saver')
-    win.moveTop()
-  }, 150)
-  win.webContents.send(IPC.winMiniChanged, true)
-  return true
-}
-
-export function isMini(): boolean {
-  return miniBackup !== null
-}
-
-export function restoreFromMini(win: BrowserWindow): void {
-  if (miniBackup && !win.isDestroyed()) toggleMini(win)
 }
 
 export function registerIpc(win: BrowserWindow): void {
@@ -116,7 +81,11 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.winClose, () => win.close())
   ipcMain.handle(IPC.winState, () => stateOf(win))
   ipcMain.handle(IPC.winPin, () => togglePin(win))
-  ipcMain.handle(IPC.winMini, () => toggleMini(win))
+  ipcMain.handle(IPC.winPlay, (_e, on: boolean) => {
+    if (on) enterPlayMode(win)
+    else exitPlayMode(win)
+    return isPlayMode()
+  })
 
   // ---- 基础
   ipcMain.handle(IPC.info, () => svc.info())

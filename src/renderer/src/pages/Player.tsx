@@ -89,9 +89,6 @@ const ICON_PATH = {
   skipPrev: '<path d="M6 5v14"/><path d="M18 6.5 9.5 12l8.5 5.5z"/>',
   /** 下一集：右三角 + 竖线（skip next） */
   skipNext: '<path d="M18 5v14"/><path d="M6 6.5 14.5 12 6 17.5z"/>',
-  /** 小窗：左上大框 + 右下小框，两个错开（经典浮窗符号） */
-  windowMini:
-    '<rect x="2.6" y="3.2" width="12.6" height="9.4" rx="2.2"/><rect x="9.4" y="11.8" width="12" height="9" rx="2.2"/>',
   layers: '<path d="m12 3 8 4.5-8 4.5-8-4.5z"/><path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>'
 } as const
 
@@ -203,7 +200,6 @@ export function Player(): JSX.Element {
   const [findHits, setFindHits] = useState<DanmakuHit[] | null>(null)
   const [findBusy, setFindBusy] = useState(false)
   const [findErr, setFindErr] = useState('')
-  const [miniOn, setMiniOn] = useState(false)
   /** 画面出第一帧之前一直盖着「正在加载此片源」，别对着黑屏发呆 */
   const [started, setStarted] = useState(false)
   /** 起播等了多久（秒），超过几秒才显示出来让人有底 */
@@ -227,14 +223,6 @@ export function Player(): JSX.Element {
   /** 按钮的回调要读最新状态，闭包存不住 */
   const live = useRef({ prev: -1, next: -1, dmOn, dm, drawer })
   live.current = { prev, next, dmOn, dm, drawer }
-
-  /** 小窗开关状态：ref 给回调读，state 给界面用 */
-  const miniState = useRef(false)
-  const paintMini = (on: boolean): void => {
-    miniState.current = on
-    ctlEl('mxMini')?.classList.toggle('mx-on', on)
-    setMiniOn(on)
-  }
 
   /*
    * 鼠标停一会儿就只留画面：上边（返回键、剧集名、置顶/最小化/最大化/关闭）和下边
@@ -260,9 +248,7 @@ export function Player(): JSX.Element {
         timer = window.setTimeout(hide, 800)
         return
       }
-      // 小窗那么点地方，鼠标本来就常年压在控制条和顶栏上，
-      // 再按「手在控件上就不收」判断就永远收不掉了，所以小窗里只认计时
-      if (!miniState.current && overUi()) {
+      if (overUi()) {
         timer = window.setTimeout(hide, 800)
         return
       }
@@ -491,15 +477,22 @@ export function Player(): JSX.Element {
     return () => document.body.classList.remove('cinema')
   }, [lineIndex, epIndex])
 
-  /* Esc：先退出小窗，再收弹幕设置，再收抽屉，最后退回上一页 */
+  /*
+   * 播放态：这页里窗口最小尺寸放开到浮窗大小，可以拖成右下角那种小窗；
+   * 一离开（返回键 / Esc / 换片）就还原成进来之前的尺寸。
+   */
+  useEffect(() => {
+    void window.api.win.play(true)
+    return () => {
+      void window.api.win.play(false)
+    }
+  }, [])
+
+  /* Esc：先收弹幕设置，再收抽屉，最后退回上一页 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       if (document.fullscreenElement) return
-      if (miniOn) {
-        void window.api.win.mini().then(setMiniOn)
-        return
-      }
       if (dmPanel) {
         setDmPanel(false)
         return
@@ -512,18 +505,7 @@ export function Player(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dmPanel, drawer, navigate, miniOn])
-
-  /* 小窗状态跟着主进程走；离开播放页时一定收回正常窗口，否则按钮没了就卡在小窗里 */
-  useEffect(() => window.api.win.onMini(paintMini), [])
-  const miniRef = useRef(false)
-  miniRef.current = miniOn
-  useEffect(
-    () => () => {
-      if (miniRef.current) void window.api.win.mini()
-    },
-    []
-  )
+  }, [dmPanel, drawer, navigate])
 
   /* 点空白处收掉弹幕设置 */
   useEffect(() => {
@@ -598,7 +580,6 @@ export function Player(): JSX.Element {
     mark(ctlEl('mxPrev'), false, prev < 0)
     mark(ctlEl('mxNext'), false, next < 0)
     mark(ctlEl('mxEp'), drawer, false)
-    mark(ctlEl('mxMini'), miniOn, false)
     // 弹幕开关关掉时只变淡，不能变成不可点
     const dmHost = ctlEl('mxDm')
     dmHost?.classList.remove('mx-on', 'mx-off')
@@ -608,7 +589,7 @@ export function Player(): JSX.Element {
     dmIc?.classList.toggle('on', dmOn)
     const flag = dmIc?.querySelector<HTMLElement>('.mx-dm-flag')
     if (flag) flag.innerHTML = dmOn ? dmFlagSvg() : ''
-  }, [art, prev, next, dmOn, drawer, miniOn])
+  }, [art, prev, next, dmOn, drawer])
 
   /* 接着上次的进度播：历史是异步来的，等它到了再 seek */
   const seekedRef = useRef(false)
@@ -752,12 +733,6 @@ export function Player(): JSX.Element {
       })
       mountCtl('mxDmSet', 11, 'right', dmCtlHtml('gear', false), '弹幕设置', () => {
         setDmPanel((v) => !v)
-      })
-      mountCtl('mxMini', 40, 'right', ctlHtml('windowMini', '小窗'), '小窗模式：缩小并置顶', () => {
-        // 直接在元素上刷高亮，别绕一圈等 effect
-        const next = !miniState.current
-        paintMini(next)
-        void window.api.win.mini().then((on) => paintMini(on))
       })
 
       // 两个弹幕按钮都吃右键：开关右键直接跳设置面板

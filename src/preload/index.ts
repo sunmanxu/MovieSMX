@@ -84,13 +84,8 @@ const api = {
     max: () => ipcRenderer.invoke(IPC.winMax),
     close: () => ipcRenderer.invoke(IPC.winClose),
     state: () => ipcRenderer.invoke(IPC.winState),
-    mini: () => ipcRenderer.invoke(IPC.winMini),
     pin: () => ipcRenderer.invoke(IPC.winPin),
-    onMini: (fn: (mini: boolean) => void) => {
-      const handler = (_e: unknown, mini: boolean): void => fn(mini)
-      ipcRenderer.on(IPC.winMiniChanged, handler)
-      return () => ipcRenderer.off(IPC.winMiniChanged, handler)
-    },
+    play: (on: boolean) => ipcRenderer.invoke(IPC.winPlay, on),
     answerClose: (action: 'exit' | 'tray', remember: boolean) =>
       ipcRenderer.invoke(IPC.winCloseAnswer, action, remember),
     onCloseRequest: (fn: () => void) => {

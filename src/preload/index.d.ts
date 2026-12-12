@@ -101,9 +101,9 @@ declare global {
         max: () => Promise<void>
         close: () => Promise<void>
         state: () => Promise<{ maximized: boolean; fullScreen: boolean; pinned: boolean }>
-        mini: () => Promise<boolean>
         pin: () => Promise<boolean>
-        onMini: (fn: (mini: boolean) => void) => () => void
+        /** 进出播放态：放开/收紧窗口最小尺寸，退出时还原进入前的窗口大小 */
+        play: (on: boolean) => Promise<boolean>
         answerClose: (action: 'exit' | 'tray', remember: boolean) => Promise<void>
         onCloseRequest: (fn: () => void) => () => void
         onState: (fn: (s: { maximized: boolean; fullScreen: boolean; pinned: boolean }) => void) => () => void
