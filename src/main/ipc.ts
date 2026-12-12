@@ -5,6 +5,7 @@ import { resolvePlayUrl } from './resolve'
 import { fetchDanmaku } from './danmaku'
 import { checkForUpdate, downloadUpdate, installUpdate } from './updater'
 import { doubanLogin } from './douban-login'
+import { doubanInterests, resetDoubanUserCache } from './douban-user'
 import * as meta from './meta'
 import * as svc from './service'
 import * as ipfeed from './ipfeed'
@@ -130,7 +131,10 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.settingsGet, () => svc.getSettings())
   ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<AppSettings>) => {
     // 换了豆瓣 Cookie 就立刻解除风控冷却，让它马上生效
-    if (Object.prototype.hasOwnProperty.call(patch, 'doubanCookie')) meta.resetDoubanCool()
+    if (Object.prototype.hasOwnProperty.call(patch, 'doubanCookie')) {
+      meta.resetDoubanCool()
+      resetDoubanUserCache()
+    }
     return svc.setSettings(patch)
   })
   // 一键登录豆瓣：登录窗口里登完，自动把 cookie 存进设置
@@ -139,9 +143,14 @@ export function registerIpc(win: BrowserWindow): void {
     if (r.ok && r.cookie) {
       svc.setSettings({ doubanCookie: r.cookie })
       meta.resetDoubanCool()
+      resetDoubanUserCache()
     }
     return r
   })
+  // 豆瓣「看过 / 想看」：只读，登录取 Cookie 之后才拉得到
+  ipcMain.handle(IPC.doubanInterests, (_e, status: 'done' | 'wish', force?: boolean) =>
+    doubanInterests(status, force === true)
+  )
 
   // ---- 订阅
   ipcMain.handle(IPC.subsList, () => svc.listSubs())

@@ -202,6 +202,10 @@ export function Player(): JSX.Element {
   const [dmPanel, setDmPanel] = useState(false)
   const [dmTab, setDmTab] = useState<'look' | 'play'>('look')
   const [miniOn, setMiniOn] = useState(false)
+  /** 画面出第一帧之前一直盖着「正在加载此片源」，别对着黑屏发呆 */
+  const [started, setStarted] = useState(false)
+  /** 起播等了多久（秒），超过几秒才显示出来让人有底 */
+  const [waited, setWaited] = useState(0)
 
   /** 起播看门狗：12 秒没画面就换源 */
   const watchdogRef = useRef(0)
@@ -483,6 +487,48 @@ export function Player(): JSX.Element {
     [navigate, siteId, vodId]
   )
 
+  /* 起播计时：只是给浮层写一句「已等 N 秒」，画面一出来就归零 */
+  useEffect(() => {
+    setWaited(0)
+    if (started || error || !episode) return
+    const t = window.setInterval(() => setWaited((n) => n + 1), 1000)
+    return () => window.clearInterval(t)
+  }, [started, error, episode?.url])
+
+  /*
+   * 起播浮层上的备选源：同站别的线路 + 别的站点。
+   * 用户不用退出去重新搜片，在这儿点一下就地换。
+   */
+  const quickSources = ((): { key: string; name: string; sub: string; go: () => void }[] => {
+    const arr: { key: string; name: string; sub: string; go: () => void }[] = []
+    lines.forEach((l, i) => {
+      if (i === lineIndex || !l.episodes.length) return
+      const ei = Math.min(epIndex, Math.max(0, l.episodes.length - 1))
+      arr.push({
+        key: `l${i}`,
+        name: lineLabel(l.name, i),
+        sub: `同一站点 · 第 ${ei + 1} 集`,
+        go: () => goTo(i, ei)
+      })
+    })
+    const nm = detail?.name || nameFromUrl
+    others.forEach((o) => {
+      arr.push({
+        key: `s${o.siteId}`,
+        name: o.siteName || o.siteId,
+        sub: o.remarks || '换这个站点',
+        go: () =>
+          navigate(
+            `/play/${encodeURIComponent(o.siteId)}/${encodeURIComponent(o.vodId)}/0/${epIndex}${
+              nm ? `?n=${encodeURIComponent(nm)}` : ''
+            }`,
+            { replace: true }
+          )
+      })
+    })
+    return arr.slice(0, 5)
+  })()
+
   /* 控制条按钮的开关态：首/末集变暗，选集开着时高亮，弹幕开关换角标 */
   useEffect(() => {
     const mark = (el: HTMLElement | null, on: boolean, off: boolean): void => {
@@ -549,6 +595,7 @@ export function Player(): JSX.Element {
     setError('')
     setHint('')
     setSwapNote('')
+    setStarted(false)
 
     const referer = (() => {
       const api = payload?.siteApi ?? ''
@@ -737,13 +784,19 @@ export function Player(): JSX.Element {
         watchdogGrace = false
         stopWatchdog()
         markPlaying()
+        setStarted(true)
       })
       art.on('video:timeupdate', () => {
         stopWatchdog()
         markPlaying()
+        setStarted(true)
+      })
+      // 有画面了就直接上屏，不用等 playing 事件（有的源第一帧来了不给事件）
+      art.on('video:canplay', () => {
+        stopWatchdog()
+        if ((art?.video.readyState ?? 0) >= 3) setStarted(true)
       })
       art.on('video:pause', unmarkPlaying)
-      art.on('video:canplay', stopWatchdog)
       armWatchdog()
     }
 
@@ -799,6 +852,42 @@ export function Player(): JSX.Element {
   return (
     <div className="player-page">
       <div className="player-stage" ref={stageRef} />
+
+      {/*
+       * 起播浮层：解析完地址、播放器挂上了，但还没出画面的那几秒原来是纯黑的。
+       * 盖一张小卡片说清楚在等哪个源、等了几秒，顺手把别的线路/站点摆出来。
+       */}
+      {payload && episode && !started && !error ? (
+        <div className="stage-load">
+          <div className="sl-card">
+            <div className="sl-head">
+              <span className="sl-spin" />
+              <div className="sl-text">
+                <div className="sl-title">{swapNote || '正在加载此片源…'}</div>
+                <div className="sl-sub">
+                  {[detail?.siteName, episode.name, waited >= 3 ? `已等 ${waited} 秒` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </div>
+            </div>
+            {quickSources.length ? (
+              <>
+                <div className="sl-label">不想等就换一个：</div>
+                <div className="sl-list">
+                  {quickSources.map((q) => (
+                    <button type="button" key={q.key} className="sl-item" onClick={q.go} title={q.sub}>
+                      <span className="sl-item-name">{q.name}</span>
+                      <span className="sl-item-sub">{q.sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            <div className="sl-foot">太久没画面会自动换源，不用退出去重新找片</div>
+          </div>
+        </div>
+      ) : null}
       <Danmaku
         art={art}
         items={dm?.comments ?? []}

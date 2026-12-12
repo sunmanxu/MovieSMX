@@ -37,6 +37,9 @@ const api = {
   },
   /** 一键登录豆瓣，登录完自动把 cookie 存好 */
   doubanLogin: () => ipcRenderer.invoke(IPC.doubanLogin),
+  /** 豆瓣里自己的「看过 / 想看」 */
+  doubanInterests: (status: 'done' | 'wish', force?: boolean) =>
+    ipcRenderer.invoke(IPC.doubanInterests, status, force === true),
   meta: {
     detail: (name: string, year: string) => ipcRenderer.invoke(IPC.metaDetail, name, year),
     comments: (name: string, year: string) => ipcRenderer.invoke(IPC.metaComments, name, year),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import type { DoubanComment, FilmMeta, PlayPayload, Vod } from '@shared/types'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import type { DoubanComment, FilmMeta, PlayPayload, Vod, VodDetail } from '@shared/types'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
 import { lineLabel, metaLine, tidyText } from '@/lib/format'
@@ -21,6 +21,7 @@ function countText(n: number): string {
 export function Detail(): JSX.Element {
   const { siteId = '', vodId = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [payload, setPayload] = useState<PlayPayload | null>(null)
   const [others, setOthers] = useState<Vod[]>([])
   const [othersLoading, setOthersLoading] = useState(false)
@@ -93,11 +94,25 @@ export function Detail(): JSX.Element {
   }, [history, siteId, vodId])
 
   const faved = favorites.some((f) => f.siteId === siteId && f.vodId === vodId)
-  const detail = payload?.detail
+
+  /**
+   * 列表卡片点进来时把整个 vod 塞在路由 state 里：标题、海报、年份、类型都有了，
+   * 先按详情页的版式把它铺开，接口回来再把简介、选集、评分补上。
+   * 这样点开一部片不用先看一整页「正在读取」，也不会闪一下换版面。
+   */
+  const prefill = useMemo<Vod | null>(() => {
+    const s = location.state as Vod | null
+    if (!s || !s.siteId || !s.vodId) return null
+    return String(s.siteId) === siteId && String(s.vodId) === vodId ? s : null
+  }, [location.state, siteId, vodId])
+
+  // 接口回来之前，卡片带来的那几个字段先当详情用（lines 之类补上默认值）
+  const detail: VodDetail | null = payload?.detail ?? (prefill ? { ...prefill, lines: [] } : null)
   const lines = detail?.lines ?? []
   const line = lines[Math.min(lineIndex, Math.max(0, lines.length - 1))]
 
-  if (loading) {
+  // 什么都没有（直接敲地址 / 刷新页面）才用整页占位，其余一律先出骨架
+  if (loading && !detail) {
     return (
       <div className="page">
         <div className="notice">正在读取影片信息…</div>
@@ -156,6 +171,12 @@ export function Detail(): JSX.Element {
             {db?.originalTitle && db.originalTitle !== detail.name ? (
               <span className="detail-en">{db.originalTitle}</span>
             ) : null}
+            {loading ? (
+              <span className="detail-loading">
+                <span className="dl-spin" />
+                正在读取影片信息
+              </span>
+            ) : null}
           </h1>
 
           {hasRating ? (
@@ -198,12 +219,12 @@ export function Detail(): JSX.Element {
                 </a>
               ) : null}
             </div>
-          ) : metaLoading ? (
+          ) : loading || metaLoading ? (
             <div className="rating-bar loading">
-              <span className="muted fs-12">正在匹配豆瓣评分…</span>
+              <span className="dl-spin" />
+              <span className="muted fs-12">{loading ? '豆瓣评分稍后补上' : '正在匹配豆瓣评分…'}</span>
             </div>
           ) : null}
-
           <div className="detail-meta">
             {year ? <span className="tag">{year}</span> : null}
             {countries ? <span className="tag">{countries}</span> : null}
@@ -227,8 +248,16 @@ export function Detail(): JSX.Element {
             <div className="detail-crew">主演 {detail.actor}</div>
           ) : null}
 
-          <p className={`detail-desc${showFull ? ' full' : ''}`}>{intro || '这个站点没给简介。'}</p>
-          {intro.length > 120 ? (
+          {loading && !intro ? (
+            <div className="desc-skel" aria-hidden>
+              <span />
+              <span />
+              <span />
+            </div>
+          ) : (
+            <p className={`detail-desc${showFull ? ' full' : ''}`}>{intro || '这个站点没给简介。'}</p>
+          )}
+          {!loading && intro.length > 120 ? (
             <button type="button" className="link-btn" onClick={() => setShowFull((v) => !v)}>
               {showFull ? '收起' : '展开'}
             </button>
@@ -302,33 +331,41 @@ export function Detail(): JSX.Element {
         </div>
 
         <div className="chip-row">
-          {lines.map((l, i) => (
-            <button
-              type="button"
-              key={`${l.name}-${i}`}
-              className={`chip${i === lineIndex ? ' active' : ''}`}
-              onClick={() => setLineIndex(i)}
-            >
-              {lineLabel(l.name, i)} <span className="chip-count">{l.episodes.length}</span>
-            </button>
-          ))}
+          {lines.length
+            ? lines.map((l, i) => (
+                <button
+                  type="button"
+                  key={`${l.name}-${i}`}
+                  className={`chip${i === lineIndex ? ' active' : ''}`}
+                  onClick={() => setLineIndex(i)}
+                >
+                  {lineLabel(l.name, i)} <span className="chip-count">{l.episodes.length}</span>
+                </button>
+              ))
+            : loading
+              ? Array.from({ length: 4 }).map((_, i) => <span className="sk-chip" key={i} />)
+              : null}
         </div>
 
         <div className="episode-grid">
-          {(line?.episodes ?? []).map((ep, i) => {
-            const isSaved = saved && saved.lineIndex === lineIndex && saved.epIndex === i
-            return (
-              <button
-                type="button"
-                key={`${ep.url}-${i}`}
-                className={`episode${isSaved ? ' saved' : ''}`}
-                title={ep.name}
-                onClick={() => playFrom(lineIndex, i)}
-              >
-                {ep.name}
-              </button>
-            )
-          })}
+          {line?.episodes.length
+            ? line.episodes.map((ep, i) => {
+                const isSaved = saved && saved.lineIndex === lineIndex && saved.epIndex === i
+                return (
+                  <button
+                    type="button"
+                    key={`${ep.url}-${i}`}
+                    className={`episode${isSaved ? ' saved' : ''}`}
+                    title={ep.name}
+                    onClick={() => playFrom(lineIndex, i)}
+                  >
+                    {ep.name}
+                  </button>
+                )
+              })
+            : loading
+              ? Array.from({ length: 12 }).map((_, i) => <span className="sk-ep" key={i} />)
+              : null}
         </div>
       </section>
 

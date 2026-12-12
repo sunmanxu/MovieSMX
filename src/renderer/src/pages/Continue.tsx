@@ -66,7 +66,7 @@ export function Continue(): JSX.Element {
                       y: e.clientY,
                       items: [
                         {
-                          label: '删除这条记录',
+                          label: '删除记录',
                           danger: true,
                           onClick: () => {
                             void window.api.library
@@ -133,7 +133,7 @@ export function Continue(): JSX.Element {
                       y: e.clientY,
                       items: [
                         {
-                          label: '删除这条记录',
+                          label: '删除记录',
                           danger: true,
                           onClick: () => {
                             void window.api.library

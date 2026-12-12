@@ -84,6 +84,7 @@ export function Search(): JSX.Element {
               className="result-card"
               key={`${first.siteId}-${first.vodId}`}
               to={`/detail/${encodeURIComponent(first.siteId)}/${encodeURIComponent(first.vodId)}`}
+              state={first}
             >
               <div className="result-poster">
                 <Poster

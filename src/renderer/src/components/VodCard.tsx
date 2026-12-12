@@ -4,8 +4,9 @@ import { Poster } from './Poster'
 
 export function VodCard({ vod }: { vod: Vod }): JSX.Element {
   const to = `/detail/${encodeURIComponent(vod.siteId)}/${encodeURIComponent(vod.vodId)}`
+  // 顺带把这张卡的资料带到详情页，先铺版面再去补简介/选集
   return (
-    <Link className="vod-card" to={to} title={vod.name}>
+    <Link className="vod-card" to={to} state={vod} title={vod.name}>
       <Poster
         src={vod.pic}
         name={vod.name}

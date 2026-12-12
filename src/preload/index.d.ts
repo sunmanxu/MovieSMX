@@ -3,6 +3,7 @@ import type {
   AppSettings,
   DanmakuResult,
   DoubanComment,
+  DoubanInterestPage,
   FavoriteItem,
   FilmMeta,
   HistoryGroup,
@@ -32,6 +33,8 @@ declare global {
       }
       /** 开豆瓣登录窗口，登录完自动保存 cookie */
       doubanLogin: () => Promise<{ ok: boolean; cookie?: string; error?: string }>
+      /** 豆瓣「看过 / 想看」：status=done 看过，wish 想看；force 跳过缓存 */
+      doubanInterests: (status: 'done' | 'wish', force?: boolean) => Promise<DoubanInterestPage>
       subs: {
         list: () => Promise<Subscription[]>
         add: (url: string, name?: string) => Promise<Subscription>

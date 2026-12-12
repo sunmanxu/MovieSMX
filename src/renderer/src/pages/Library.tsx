@@ -42,7 +42,18 @@ export function Library(): JSX.Element {
                 })
               }}
             >
-              <Link className="result-card" to={`/detail/${encodeURIComponent(f.siteId)}/${encodeURIComponent(f.vodId)}`}>
+              <Link
+                className="result-card"
+                to={`/detail/${encodeURIComponent(f.siteId)}/${encodeURIComponent(f.vodId)}`}
+                state={{
+                  siteId: f.siteId,
+                  siteName: f.siteName,
+                  vodId: f.vodId,
+                  name: f.name,
+                  pic: f.pic,
+                  remarks: f.remarks
+                }}
+              >
                 <div className="result-poster">
                   <Poster src={f.pic} name={f.name} siteId={f.siteId} vodId={f.vodId} />
                 </div>

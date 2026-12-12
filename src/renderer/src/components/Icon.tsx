@@ -25,6 +25,7 @@ interface Props {
     | 'power'
     | 'list'
     | 'grid'
+    | 'douban'
   size?: number
 }
 
@@ -105,6 +106,15 @@ export function Icon({ name, size = 16 }: Props): JSX.Element {
       return (
         <svg {...p} fill="currentColor" stroke="none">
           <path d="M8 5.5v13l11-6.5z" />
+        </svg>
+      )
+    case 'douban':
+      // 豆瓣绿方框 + 中间一颗「豆」：上帽、下弧、两撇点
+      return (
+        <svg {...p}>
+          <rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4.2" />
+          <path d="M9 10.2c0-1.3 1.35-2.2 3-2.2s3 .9 3 2.2" />
+          <path d="M9 13.1c.5 2.1 1.6 3.3 3 3.3s2.5-1.2 3-3.3" />
         </svg>
       )
     case 'refresh':

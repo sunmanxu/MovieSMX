@@ -6,6 +6,7 @@ import { WinBar } from '@/components/WinBar'
 import { CloseConfirm } from '@/components/CloseConfirm'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Detail } from '@/pages/Detail'
+import { Douban } from '@/pages/Douban'
 import { Categories, warmCategoryFeeds } from '@/pages/Categories'
 import { Continue } from '@/pages/Continue'
 import { Library } from '@/pages/Library'
@@ -56,6 +57,7 @@ function Layout(): JSX.Element {
               <Route path="/play/:siteId/:vodId/:line/:ep" element={<Player />} />
               <Route path="/live" element={<Live />} />
               <Route path="/library" element={<Library />} />
+              <Route path="/douban" element={<Douban />} />
               <Route path="/settings" element={<Settings />} />
             </Routes>
           </ErrorBoundary>

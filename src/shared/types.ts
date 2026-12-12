@@ -201,8 +201,7 @@ export interface HomeSection {
 }
 
 /** 一条弹幕 */
-export interface DanmakuItem {
-  /** 视频里的出现时间（秒） */
+export interface DanmakuItem {  /** 视频里的出现时间（秒） */
   time: number
   text: string
   /** #rrggbb，空串表示白色 */
@@ -217,6 +216,29 @@ export interface DanmakuResult {
   comments: DanmakuItem[]
   episodeTitle?: string
   animeTitle?: string
+  error?: string
+}
+
+/** 豆瓣「看过 / 想看」里的一条 */
+export interface DoubanInterest {
+  /** 豆瓣条目 id */
+  id: string
+  title: string
+  year: string
+  pic: string
+  /** 豆瓣公共评分，0 表示还没出分 */
+  rating: number
+  /** 自己打的星，0 表示没打分 */
+  myRating: number
+  /** 豆瓣条目地址 */
+  url: string
+  createTime?: string
+}
+
+export interface DoubanInterestPage {
+  ok: boolean
+  total: number
+  items: DoubanInterest[]
   error?: string
 }
 
@@ -344,5 +366,6 @@ export const IPC = {
   winMiniChanged: 'win:mini-changed',
   winPin: 'win:pin',
   doubanLogin: 'douban:login',
+  doubanInterests: 'douban:interests',
   openExternal: 'app:open-external'
 } as const
