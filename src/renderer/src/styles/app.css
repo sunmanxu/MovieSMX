@@ -348,6 +348,62 @@ a {
   color: var(--text-3);
 }
 
+/* ---- 检查更新：平时几乎看不见，有事才亮 ---- */
+.upd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 11.5px;
+  opacity: 0.62;
+  transition: opacity 160ms var(--ease), color 160ms var(--ease), background 160ms var(--ease),
+    border-color 160ms var(--ease);
+}
+
+.upd-btn:hover {
+  opacity: 1;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line);
+}
+
+/* 有新版本：绿，但不刺眼——半透明底、细边框 */
+.upd-btn.is-new {
+  opacity: 1;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.32);
+}
+
+.upd-btn.is-new:hover {
+  background: rgba(74, 222, 128, 0.2);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+
+/* 已是最新：版本号旁边一个小对勾，压得很轻 */
+.ver-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: -2px;
+  font-size: 11px;
+  color: #4ade80;
+  opacity: 0.72;
+}
+
+.ver-new {
+  margin-left: -2px;
+  font: 11px var(--mono);
+  color: #4ade80;
+  opacity: 0.9;
+}
+
 .app-content {
   flex: 1;
   overflow-y: auto;
@@ -2675,6 +2731,38 @@ a.section-more:hover {
   color: #ffb4ad;
 }
 
+.err-boundary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 560px;
+  margin: 60px auto;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+}
+
+.eb-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.eb-msg {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-3);
+  word-break: break-word;
+}
+
+.eb-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -3646,6 +3734,16 @@ a.section-more:hover {
   padding: 9px 12px;
   font-size: 12px;
   color: var(--text-2);
+}
+
+/* 开关行里的补充说明，压第二行小字 */
+.dmx-hint {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--text-4);
 }
 
 .dmx-note {

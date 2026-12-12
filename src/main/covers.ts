@@ -35,11 +35,13 @@ const UA =
 const MAX_FILES = 4000
 /**
  * 同时下载上限：18 个采集站分属不同域名，Chromium 的 6 连接限制是按 host 算的，
- * 所以这里可以放开到 14 条并行；同一 host 仍会被网络栈自己排队，不会把图床打死。
+ * 所以这里可以放开到 22 条并行；同一 host 仍会被网络栈自己排队，不会把图床打死。
  */
-const MAX_DL = 14
+const MAX_DL = 22
 /** 图床有的一点就回，有的一直挂着，慢的要给足时间，不然好图会被误判成死图 */
 const DL_TIMEOUT = 12000
+/** 软失败（超时/抖动）锁多久：短一点，切回分类就能立刻重试，不至于一直缺图 */
+const SOFT_FAIL_TTL = 8_000
 
 let running = 0
 const waiters: (() => void)[] = []
@@ -177,6 +179,59 @@ function imageResponse(body: Buffer, type: string): Response {
   })
 }
 
+/** 失败一律不缓存，否则切回分类还会拿到同一个 404，看着就像封面「丢了」 */
+function missResponse(reason: string): Response {
+  return new Response(reason, {
+    status: 404,
+    headers: { 'cache-control': 'no-store' }
+  })
+}
+
+/**
+ * 同一张图正在下的时候别重复下。
+ * 切分类瞬间几十张新图一起进来，同一片可能出现在多处（跨分类、跨站点），
+ * 之前是各自排队各自下，队列一长就超时，一批图集体变黑。
+ */
+const inflight = new Map<string, Promise<Fetched | null>>()
+
+async function downloadOnce(remote: string, referer: string): Promise<Fetched | null> {
+  const running = inflight.get(remote)
+  if (running) return running
+  const task = (async (): Promise<Fetched | null> => {
+    // 有些图床开了防盗链：第一次不带 referer，失败了就拿图自己的域名再试一次
+    const tries: (string | null)[] = [referer || null]
+    try {
+      const origin = new URL(remote).origin
+      if (origin !== referer) tries.push(origin)
+    } catch {
+      /* ignore */
+    }
+    await takeSlot()
+    try {
+      for (const ref of tries) {
+        const t0 = Date.now()
+        const got = await fetchImage(remote, ref)
+        if (!got.ok) {
+          // 超时说明图床就是慢/死，换 referer 也一样慢，直接判死省时间
+          if (got.hard) return got
+          if (Date.now() - t0 > 3000) return got
+          continue
+        }
+        return got
+      }
+      return { ok: false, hard: false }
+    } finally {
+      freeSlot()
+    }
+  })()
+  inflight.set(remote, task)
+  try {
+    return await task
+  } finally {
+    inflight.delete(remote)
+  }
+}
+
 export function registerImageScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
@@ -220,63 +275,43 @@ export function installImageCache(): void {
 
     // 刚确认挂掉的图先别再等它（死图床会把请求拖到超时）。
     // 但「挂」分两种：图床明确拒绝（404/403）才值得记一天，
-    // 超时/网络抖动往往一分钟后就恢复了，只记 90 秒，否则一张图会被误判锁死一整天。
+    // 超时/网络抖动往往几秒后就恢复了，只记 8 秒，否则一张图会被误判锁死很久。
     const failMark = join(cacheDir(), `${hashOf(remote)}.fail`)
     try {
       if (existsSync(failMark)) {
         const info = readFileSync(failMark, 'utf8')
         const hard = info.includes('hard')
-        const ttl = hard ? 86400_000 : 90_000
+        const ttl = hard ? 86400_000 : SOFT_FAIL_TTL
         if (Date.now() - statSync(failMark).mtimeMs < ttl) {
-          return new Response('cached miss', { status: 404 })
+          return missResponse('cached miss')
         }
       }
     } catch {
       /* ignore */
     }
 
-    // 有些图床开了防盗链：第一次不带 referer，失败了就拿图自己的域名再试一次
-    const tries: (string | null)[] = [referer || null]
-    try {
-      const origin = new URL(remote).origin
-      if (origin !== referer) tries.push(origin)
-    } catch {
-      /* ignore */
+    const got = await downloadOnce(remote, referer)
+    if (got && got.ok) {
+      const { buf, type } = got
+      const ext = MIME[type]
+      if (ext) {
+        try {
+          writeFileSync(`${join(cacheDir(), hashOf(remote))}.${ext}`, buf)
+        } catch {
+          /* 写不进去也不影响这次显示 */
+        }
+      }
+      return imageResponse(buf, type.startsWith('image/') ? type : 'image/jpeg')
     }
 
-    await takeSlot()
-    let hard = false
-    try {
-      for (const ref of tries) {
-        const t0 = Date.now()
-        const got = await fetchImage(remote, ref)
-        if (!got.ok) {
-          if (got.hard) hard = true
-          // 超时说明图床就是慢/死，换 referer 也一样慢，直接判死省时间
-          if (Date.now() - t0 > 3000) break
-          continue
-        }
-        const { buf, type } = got
-        const ext = MIME[type]
-        if (ext) {
-          try {
-            writeFileSync(`${join(cacheDir(), hashOf(remote))}.${ext}`, buf)
-          } catch {
-            /* 写不进去也不影响这次显示 */
-          }
-        }
-        return imageResponse(buf, type.startsWith('image/') ? type : 'image/jpeg')
-      }
-    } finally {
-      freeSlot()
-    }
-    // 所有尝试都失败：留个记号（硬失败记一天，软失败 90 秒后再给机会）
+    // 所有尝试都失败：留个记号（硬失败记一天，软失败 8 秒后再给机会）
+    const hard = Boolean(got && !got.ok && got.hard)
     try {
       writeFileSync(failMark, `${Date.now()} ${hard ? 'hard' : 'soft'}`)
     } catch {
       /* ignore */
     }
-    return new Response('upstream error', { status: 404 })
+    return missResponse('upstream error')
   })
   prune()
 }

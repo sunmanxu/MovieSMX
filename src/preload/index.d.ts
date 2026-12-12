@@ -94,6 +94,8 @@ declare global {
         answerClose: (action: 'exit' | 'tray', remember: boolean) => Promise<void>
         onCloseRequest: (fn: () => void) => () => void
         onState: (fn: (s: { maximized: boolean; fullScreen: boolean; pinned: boolean }) => void) => () => void
+        /** 鼠标侧键：上侧键 back、下侧键 forward */
+        onMouseNav: (fn: (dir: 'back' | 'forward') => void) => () => void
       }
     }
   }

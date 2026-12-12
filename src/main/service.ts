@@ -39,7 +39,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   danmakuArea: 0.5,
   danmakuFontSize: 25,
   danmakuLineGap: 1.6,
-  danmakuSpeed: 150
+  danmakuSpeed: 150,
+  danmakuNoOverlap: true
 }
 
 const settingsStore = new JsonFile<AppSettings>('settings.json', DEFAULT_SETTINGS)
@@ -458,14 +459,18 @@ const WARM_CATS: CatKey[] = ['movie', 'tv', 'show', 'anime', 'doc']
  */
 export async function warmFeeds(onItems?: (list: Vod[]) => void): Promise<void> {
   if (!activeSites().length) return
-  for (const cat of WARM_CATS) {
-    try {
-      const res = await categoryFeed(cat, 0)
-      if (res.items.length && onItems) onItems(res.items)
-    } catch {
-      /* 某个分类抽风不影响其它四个 */
-    }
-  }
+  // 五个分类同时开跑，但各错开 350ms，既不串行等二十秒，也不会一瞬间打满采集站
+  await Promise.all(
+    WARM_CATS.map(async (cat, i) => {
+      if (i > 0) await new Promise((r) => setTimeout(r, i * 350))
+      try {
+        const res = await categoryFeed(cat, 0)
+        if (res.items.length && onItems) onItems(res.items)
+      } catch {
+        /* 某个分类抽风不影响其它四个 */
+      }
+    })
+  )
 }
 
 /* ------------------------------------------------------------------ 搜索 */

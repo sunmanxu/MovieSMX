@@ -33,7 +33,8 @@ const initial: State = {
     danmakuArea: 0.5,
     danmakuFontSize: 25,
     danmakuLineGap: 1.6,
-    danmakuSpeed: 150
+    danmakuSpeed: 150,
+    danmakuNoOverlap: true
   },
   subs: [],
   history: [],

@@ -10,18 +10,35 @@ export function TopBar(): JSX.Element {
   const info = useStore((s) => s.info)
   const [wd, setWd] = useState('')
   const [updOpen, setUpdOpen] = useState(false)
-  const [hasNew, setHasNew] = useState(false)
+  /** idle 还没查 / checking 查着 / new 有新版本 / latest 已经最新 / fail 查不到 */
+  const [upd, setUpd] = useState<'idle' | 'checking' | 'new' | 'latest' | 'fail'>('idle')
+  const [latest, setLatest] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // 启动后悄悄查一次有没有新版，有就在按钮上点个红点
+  // 每次开软件都先查一遍，界面不用点
   useEffect(() => {
+    let alive = true
+    setUpd('checking')
     const timer = setTimeout(() => {
       void window.api.update
         .check()
-        .then((r) => setHasNew(Boolean(r.hasUpdate)))
-        .catch(() => setHasNew(false))
-    }, 4000)
-    return () => clearTimeout(timer)
+        .then((r) => {
+          if (!alive) return
+          if (r.hasUpdate) {
+            setLatest(r.latest ?? '')
+            setUpd('new')
+          } else {
+            setUpd(r.ok ? 'latest' : 'fail')
+          }
+        })
+        .catch(() => {
+          if (alive) setUpd('fail')
+        })
+    }, 900)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
   }, [])
 
   useEffect(() => {
@@ -50,6 +67,9 @@ export function TopBar(): JSX.Element {
     navigate(`/search?wd=${encodeURIComponent(q)}`)
   }
 
+  const updLabel =
+    upd === 'checking' ? '检查中…' : upd === 'new' ? '有新版本' : '检查更新'
+
   return (
     <header className="topbar">
       <div className="search-box">
@@ -76,22 +96,33 @@ export function TopBar(): JSX.Element {
 
       <button
         type="button"
-        className="btn btn-sm"
+        className={`upd-btn${upd === 'new' ? ' is-new' : ''}`}
+        title={
+          upd === 'new'
+            ? `发现新版本${latest ? ` v${latest}` : ''}，点开看更新内容`
+            : '检查更新（从 GitHub 下载新版）'
+        }
         onClick={() => setUpdOpen(true)}
-        title="检查更新（从 GitHub 下载新版）"
       >
-        <Icon name="download" size={14} />
-        <span className="btn-label">检查更新</span>
-        {hasNew ? <i className="upd-dot" /> : null}
+        <Icon name="download" size={13} />
+        <span>{updLabel}</span>
       </button>
 
       <span className="ver-tag">v{info?.version ?? '0.1.0'}</span>
+      {upd === 'latest' ? (
+        <span className="ver-ok" title="已经是最新版本">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m5 12.5 4.5 4.5L19 7" />
+          </svg>
+          已是最新
+        </span>
+      ) : null}
+      {upd === 'new' && latest ? <span className="ver-new">→ v{latest}</span> : null}
 
       {updOpen ? (
         <UpdateDialog
           onClose={() => {
             setUpdOpen(false)
-            setHasNew(false)
           }}
         />
       ) : null}

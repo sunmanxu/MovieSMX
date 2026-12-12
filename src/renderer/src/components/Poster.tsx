@@ -39,6 +39,9 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
   const [alts, setAlts] = useState<string[]>([])
   /** 当前试到链路第几级 */
   const [idx, setIdx] = useState(0)
+  /** 第几次原地重试：只是给 URL 换个小尾巴，绕开浏览器对 404 的临时缓存 */
+  const [retry, setRetry] = useState(0)
+  const retryRef = useRef(0)
   const askedAlt = useRef(false)
   const box = useRef<HTMLDivElement>(null)
   const key = year !== undefined ? metaKeyOf(name, year) : ''
@@ -83,6 +86,7 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
   /** 往下退一级：链走完了再去捞别站海报，最后才认输显示首字 */
   const stepDown = useCallback((): void => {
     setLoaded(false)
+    retryRef.current = 0
     if (idx + 1 < chain.length) {
       setIdx(idx + 1)
       return
@@ -98,28 +102,55 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
     setBroken(true)
   }, [idx, chain.length, name, siteId, vodId])
 
+  /**
+   * 图挂了先原地重试两次再说。
+   * 主进程那边封面是「同一张图只下一次」，切分类那一瞬间一批图同时进场时偶尔会超时，
+   * 几秒后重试基本就出来了——直接判死反而会让整屏封面缺一块。
+   */
+  const retryLater = (): boolean => {
+    const n = retryRef.current
+    if (n >= 2) return false
+    retryRef.current = n + 1
+    setLoaded(false)
+    window.setTimeout(
+      () => setRetry((v) => v + 1),
+      n === 0 ? 1400 : 3800
+    )
+    return true
+  }
+
   // 地址有时候既不 load 也不 error（图床把请求挂住），光靠 onError 会留一块空白。
-  // 给 6 秒，再不出图就往下退一级。
+  // 给 8 秒再不出图就先原地重试，重试用完才往下退一级。
   useEffect(() => {
     if (!near || loaded || broken || !finalSrc) return
-    const t = window.setTimeout(() => stepDown(), 6000)
+    const t = window.setTimeout(() => {
+      if (!retryLater()) stepDown()
+    }, 8000)
     return () => window.clearTimeout(t)
-  }, [near, loaded, broken, finalSrc, stepDown])
+  }, [near, loaded, broken, finalSrc, retry, stepDown])
 
   const show = !broken && Boolean(finalSrc)
+  // 重试时给 URL 挂个小尾巴：换一次浏览器缓存键，免得又拿到刚才那个 404
+  const imgSrc = retry > 0 ? `${finalSrc}${finalSrc.includes('?') ? '&' : '?'}rt=${retry}` : finalSrc
   return (
     <div className={`poster${className ? ` ${className}` : ''}`} ref={box}>
       {/* 占位常驻在最底层：图没到位时它顶着，图淡入后自然盖住 */}
       <span className="poster-ph">{name.slice(0, 1)}</span>
       {show && near ? (
         <img
+          key={retry}
           className={loaded ? 'in' : ''}
-          src={finalSrc}
+          src={imgSrc}
           alt={name}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={() => setLoaded(true)}
-          onError={() => stepDown()}
+          onLoad={() => {
+            retryRef.current = 0
+            setLoaded(true)
+          }}
+          onError={() => {
+            if (!retryLater()) stepDown()
+          }}
         />
       ) : null}
       {!noBadge && rating?.douban ? (

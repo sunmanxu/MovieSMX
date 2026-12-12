@@ -398,12 +398,27 @@ export function Player(): JSX.Element {
     window.api
       .danmaku(name, epLabel, epIndex)
       .then((r) => {
-        if (alive) setDm(r)
+        if (!alive) return
+        setDm(r)
+        // 开着弹幕却啥也没拿到时给一句人话，别让人以为是软件坏了
+        if (!r.ok && dmOn) {
+          setHint(`没取到弹幕：${r.error ?? '弹幕库里没这部'}`)
+          window.setTimeout(() => setHint(''), 5000)
+        }
       })
-      .catch(() => undefined)
+      .catch((e: Error) => {
+        if (!alive) return
+        setDm({ ok: false, count: 0, comments: [], error: e.message || '弹幕服务没响应' })
+        if (dmOn) {
+          setHint(`没取到弹幕：${e.message || '弹幕服务没响应'}`)
+          window.setTimeout(() => setHint(''), 5000)
+        }
+      })
     return () => {
       alive = false
     }
+    // dmOn 只是给提示用的，不参与请求，别因为开关弹幕就重新拉一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.name, episode?.name, epIndex])
 
   /* 切集之后把滚动位置拉回顶部并收起抽屉 */
@@ -529,6 +544,8 @@ export function Player(): JSX.Element {
     const stage = stageRef.current
     let alive = true
     let art: Artplayer | null = null
+    /** 慢源宽限只给一次，别一直等下去 */
+    let watchdogGrace = false
     setError('')
     setHint('')
     setSwapNote('')
@@ -678,6 +695,9 @@ export function Player(): JSX.Element {
        * 最难处理的一种「卡」不是报错，是一直转圈：
        * 地址解析出来了、播放器也挂上了，但读不出数据，界面就永远停在加载动画上。
        * 给它 12 秒，还没有一帧画面就换下一个源。
+       *
+       * 但「慢」和「死」要分开：metadata 已经读到（readyState ≥ 1）说明地址是活的，
+       * 只是分片慢，这时候再宽限一轮，否则会把能播的源一个个换掉，永远起不来。
        */
       const stopWatchdog = (): void => {
         if (watchdogRef.current) {
@@ -691,12 +711,20 @@ export function Player(): JSX.Element {
           watchdogRef.current = 0
           const v = art?.video
           if (!v || v.readyState >= 3 || v.currentTime > 0.5) return
+          if (!watchdogGrace && v.readyState >= 1) {
+            watchdogGrace = true
+            armWatchdog()
+            return
+          }
           void tryAutoSwap('片源一直转圈出不来画面').then((swapped) => {
             if (!swapped && alive) setError('这个源一直加载不出画面，换个片源试试')
           })
         }, 12000)
       }
-      art.on('video:playing', stopWatchdog)
+      art.on('video:playing', () => {
+        watchdogGrace = false
+        stopWatchdog()
+      })
       art.on('video:canplay', stopWatchdog)
       art.on('video:timeupdate', stopWatchdog)
       armWatchdog()
@@ -763,6 +791,7 @@ export function Player(): JSX.Element {
         fontSize={settings.danmakuFontSize ?? 25}
         lineGap={settings.danmakuLineGap ?? 1.6}
         speed={settings.danmakuSpeed ?? 150}
+        noOverlap={settings.danmakuNoOverlap ?? true}
       />
 
       <div className="player-top">
@@ -853,6 +882,22 @@ export function Player(): JSX.Element {
                   className={`toggle${dmOn ? ' on' : ''}`}
                   onClick={() => updateSettings({ danmaku: !dmOn })}
                   aria-pressed={dmOn}
+                >
+                  <span />
+                </button>
+              </div>
+              <div className="dmx-card dmx-row">
+                <span>
+                  防止重叠
+                  <i className="dmx-hint">没空位就等一等，不让字叠在一起</i>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle${(settings.danmakuNoOverlap ?? true) ? ' on' : ''}`}
+                  onClick={() =>
+                    updateSettings({ danmakuNoOverlap: !(settings.danmakuNoOverlap ?? true) })
+                  }
+                  aria-pressed={settings.danmakuNoOverlap ?? true}
                 >
                   <span />
                 </button>

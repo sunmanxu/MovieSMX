@@ -16,23 +16,44 @@ interface Props {
   lineGap: number
   /** 滚动速度 px / 秒，越大越快 */
   speed: number
+  /** 防止重叠：轨道全占着就排队等，宁可晚一步也不糊在一起 */
+  noOverlap: boolean
 }
+
+/** 等太久还没轮到就丢掉，别让弹幕越积越多、跟画面完全脱节 */
+const QUEUE_TTL = 2600
 
 /**
  * 弹幕层：自己算位置，不用现成的弹幕库。
  * 视频暂停就整体冻住，往回拖就直接清屏重排。
+ *
+ * 重叠的根源是「轨道都占着还硬塞」，所以这里改成：没空轨就先挂起，
+ * 等轨道空出来再放；实在等太久（做成 2.6 秒）就丢掉这一条。
  */
-export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap, speed }: Props): JSX.Element {
+export function Danmaku({
+  art,
+  items,
+  enabled,
+  opacity,
+  area,
+  fontSize,
+  lineGap,
+  speed,
+  noOverlap
+}: Props): JSX.Element {
   const layerRef = useRef<HTMLDivElement>(null)
   const ptrRef = useRef(0)
   const lastRef = useRef(0)
   const lanesRef = useRef<number[]>([])
+  /** 没轮到轨道的弹幕，按到达顺序排着 */
+  const queueRef = useRef<{ item: DanmakuItem; at: number }[]>([])
 
   // 换集/换片：从头开始
   useEffect(() => {
     ptrRef.current = 0
     lastRef.current = 0
     lanesRef.current = []
+    queueRef.current = []
     layerRef.current?.replaceChildren()
   }, [items])
 
@@ -40,6 +61,7 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
     const layer = layerRef.current
     if (!layer || !art || !enabled || items.length === 0) {
       if (layer) layer.replaceChildren()
+      queueRef.current = []
       return
     }
 
@@ -52,28 +74,19 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
     const clear = (): void => {
       layer.replaceChildren()
       lanesRef.current = []
+      queueRef.current = []
     }
 
-    const spawn = (item: DanmakuItem): void => {
-      const el = document.createElement('span')
-      el.className = 'dm-item'
-      el.textContent = item.text
-      el.style.fontSize = `${fontSize}px`
-      if (item.color) el.style.color = item.color
-      layer.appendChild(el)
-
-      const width = el.offsetWidth
-      // 顶部/底部弹幕也一起排队滚动，规则统一就不会叠在一起
-      const lane = pickLane(width)
-      el.style.top = `${lane * laneH}px`
-      const span = layer.clientWidth + width
-      el.style.setProperty('--from', `${layer.clientWidth}px`)
-      el.style.setProperty('--to', `${-width}px`)
-      el.style.animationDuration = `${Math.max(6, span / spd)}s`
-      el.addEventListener('animationend', () => el.remove(), { once: true })
+    const countLanes = (): number => {
+      const h = layer.clientHeight
+      return Math.max(1, Math.floor(h / laneH))
     }
 
-    const pickLane = (width: number): number => {
+    /**
+     * 挑一条轨道：返回 null 表示现在没有空位。
+     * 「空」的判定是前一条的尾巴已经完全进入画面，新的一条才敢接上。
+     */
+    const pickLane = (width: number): number | null => {
       const laneCount = Math.max(1, countLanes())
       const now = performance.now()
       let best = 0
@@ -85,14 +98,55 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
           best = i
         }
       }
-      // 下一条要等前一条的尾巴离开右边缘，否则文字会叠在一起
-      lanesRef.current[best] = Math.max(now, bestFree) + (width / spd) * 1000 + 260
+      if (noOverlap && bestFree > now) return null
+      // 留 170ms 余量：字宽测量和动画起帧有一点点误差，不然会擦到边
+      lanesRef.current[best] = Math.max(now, bestFree) + (width / spd) * 1000 + 170
       return best
     }
 
-    const countLanes = (): number => {
-      const h = layer.clientHeight
-      return Math.max(1, Math.floor(h / laneH))
+    const spawn = (item: DanmakuItem): boolean => {
+      const el = document.createElement('span')
+      el.className = 'dm-item'
+      el.textContent = item.text
+      el.style.fontSize = `${fontSize}px`
+      if (item.color) el.style.color = item.color
+      // 先藏起来量宽度，免得没抢到轨道时闪一下
+      el.style.visibility = 'hidden'
+      layer.appendChild(el)
+
+      const width = el.offsetWidth
+      const lane = pickLane(width)
+      if (lane === null) {
+        el.remove()
+        return false
+      }
+
+      el.style.visibility = ''
+      el.style.top = `${lane * laneH}px`
+      const span = layer.clientWidth + width
+      el.style.setProperty('--from', `${layer.clientWidth}px`)
+      el.style.setProperty('--to', `${-width}px`)
+      el.style.animationDuration = `${Math.max(6, span / spd)}s`
+      el.addEventListener('animationend', () => el.remove(), { once: true })
+      return true
+    }
+
+    /** 把排队里的往外放，放不动就停（保持先后顺序） */
+    const drain = (): void => {
+      const now = performance.now()
+      while (queueRef.current.length) {
+        const head = queueRef.current[0]
+        // 拖太久了就丢掉，别让屏幕上出现「说上一句话」的弹幕
+        if (now - head.at > QUEUE_TTL) {
+          queueRef.current.shift()
+          continue
+        }
+        if (spawnBudget <= 0) return
+        if (layer.childElementCount > 42) return
+        if (!spawn(head.item)) return
+        queueRef.current.shift()
+        spawnBudget--
+      }
     }
 
     const seekIndex = (t: number): number => {
@@ -125,13 +179,19 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
           const item = items[ptrRef.current]
           ptrRef.current++
           if (item.time < t - 1.2) continue // 太旧的不要，避免瞬间糊屏
-          if (spawnBudget <= 0) continue
-          // 屏幕上同时飘的字别太多，糊住画面就没法看了
-          if (layer.childElementCount > 42) continue
+          if (layer.childElementCount > 42 || spawnBudget <= 0) {
+            // 排不上就挂起，等有空位（防止重叠时才会真的等）
+            if (queueRef.current.length < 60) queueRef.current.push({ item, at: performance.now() })
+            continue
+          }
+          if (!spawn(item)) {
+            if (queueRef.current.length < 60) queueRef.current.push({ item, at: performance.now() })
+            continue
+          }
           spawnBudget--
-          spawn(item)
         }
         if (spawnBudget < 8) spawnBudget += 0.08
+        drain()
       }
 
       lastRef.current = t
@@ -144,13 +204,15 @@ export function Danmaku({ art, items, enabled, opacity, area, fontSize, lineGap,
       cancelAnimationFrame(raf)
       clear()
     }
-  }, [art, items, enabled, fontSize, lineGap, speed])
+  }, [art, items, enabled, fontSize, lineGap, speed, noOverlap])
 
   return (
     <div
       ref={layerRef}
       className="dm-layer"
       style={{ opacity, height: `${dmArea(area) * 74}%` }}
+      // 留个口子给排查用：on:条数 = 正在放，off:条数 = 没开或没取到
+      data-dm={`${enabled ? 'on' : 'off'}:${items.length}`}
       aria-hidden
     />
   )

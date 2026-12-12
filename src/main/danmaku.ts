@@ -8,7 +8,7 @@ import type { DanmakuItem, DanmakuResult } from '@shared/types'
 export type { DanmakuItem, DanmakuResult }
 
 const BASE = process.env['SMX_DANMAKU_BASE'] ?? 'http://127.0.0.1:9321'
-const TIMEOUT = 20000
+const TIMEOUT = 35000
 
 async function getJson<T>(path: string): Promise<T> {
   const ctl = new AbortController()
@@ -94,22 +94,59 @@ export async function fetchDanmaku(name: string, epLabel: string, epIndex: numbe
     const eps = await getJson<{ animes?: (AnimeHit & { episodes?: EpisodeHit[] })[] }>(
       `/api/v2/search/episodes?anime=${encodeURIComponent(normalTitle(best.animeTitle))}&episode=${epNo}`
     )
-    const episode = (eps.animes ?? []).flatMap((a) => a.episodes ?? [])[0]
-    if (!episode) return { ok: false, count: 0, comments: [], error: `没找到第 ${epNo} 集的弹幕` }
+    const candidates = (eps.animes ?? []).flatMap((a) => a.episodes ?? [])
+    if (!candidates.length) return { ok: false, count: 0, comments: [], error: `没找到第 ${epNo} 集的弹幕` }
 
-    const data = await getJson<{ comments?: CommentRaw[]; count?: number }>(
-      `/api/v2/comment/${episode.episodeId}?withRelated=true&chConvert=1`
-    )
-    const comments = (data.comments ?? [])
-      .map(toItem)
-      .filter((c): c is DanmakuItem => Boolean(c))
-      .sort((a, b) => a.time - b.time)
+    /*
+     * 弹幕库里同名条目经常有好几个（真人版/电影版/续集/不同字幕组），
+     * 搜索接口给的第一个不一定是这部的这一集 —— 罗小黑战记就被匹到
+     * 《罗小黑战记2》。所以几个候选一起问，谁先拿到弹幕就用谁，不再傻等。
+     */
+    const winner = await new Promise<{ ep: EpisodeHit; list: DanmakuItem[] } | null>((resolve) => {
+      const pool = candidates.slice(0, 3)
+      let left = pool.length
+      let best: { ep: EpisodeHit; list: DanmakuItem[] } | null = null
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        resolve(best)
+      }
+      for (const ep of pool) {
+        void (async () => {
+          try {
+            const data = await getJson<{ comments?: CommentRaw[]; count?: number }>(
+              `/api/v2/comment/${ep.episodeId}?withRelated=true&chConvert=1`
+            )
+            const list = (data.comments ?? [])
+              .map(toItem)
+              .filter((c): c is DanmakuItem => Boolean(c))
+              .sort((a, b) => a.time - b.time)
+            if (list.length) {
+              // 有内容立刻交卷，晚到的候选直接忽略
+              if (!settled) {
+                settled = true
+                resolve({ ep, list })
+              }
+              return
+            }
+          } catch {
+            /* 这一集问不到就等别的候选 */
+          }
+          if (!best) best = { ep, list: [] }
+          if (--left <= 0) finish()
+        })()
+      }
+    })
+    if (!winner || !winner.list.length) {
+      return { ok: false, count: 0, comments: [], error: `弹幕库里第 ${epNo} 集还没有人发弹幕` }
+    }
 
     const result: DanmakuResult = {
       ok: true,
-      count: comments.length,
-      comments,
-      episodeTitle: episode.episodeTitle,
+      count: winner.list.length,
+      comments: winner.list,
+      episodeTitle: winner.ep.episodeTitle,
       animeTitle: best.animeTitle
     }
     cache.set(key, { at: Date.now(), result })

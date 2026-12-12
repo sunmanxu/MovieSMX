@@ -32,6 +32,40 @@ const SORTS: { key: SortKey; label: string; tip: string }[] = [
 const LAST_KEY = 'moviesmx.cat'
 const SORT_KEY = 'moviesmx.catsort'
 
+/**
+ * 五个分类的首屏常驻内存：软件一开就按顺序摸一遍，
+ * 之后切分类直接出图，不用先看一屏骨架再等 IPC。
+ */
+const FEED_CACHE = new Map<CatKey, { items: Vod[]; hasMore: boolean; at: number }>()
+const FEED_TTL = 10 * 60_000
+const WARM_KEYS: CatKey[] = ['movie', 'tv', 'show', 'anime', 'doc']
+
+let warmStarted = false
+
+/** 启动预热：错开一点慢慢取，别把采集站和封面一起打满 */
+export function warmCategoryFeeds(): void {
+  if (warmStarted) return
+  warmStarted = true
+  WARM_KEYS.forEach((key, i) => {
+    window.setTimeout(() => {
+      const hit = FEED_CACHE.get(key)
+      if (hit && Date.now() - hit.at < FEED_TTL) return
+      void window.api
+        .categoryFeed(key as SiteCatKey, 0)
+        .then((res) => {
+          if (!res.items.length) return
+          FEED_CACHE.set(key, { items: res.items, hasMore: res.hasMore, at: Date.now() })
+          void primeRatings(
+            res.items.map((v) => ({ name: v.name, year: v.year ?? '', sub: v.sub ?? '' }))
+          )
+        })
+        .catch(() => {
+          /* 预热失败无所谓，切过去的时候还会再拉一次 */
+        })
+    }, 1400 + i * 900)
+  })
+}
+
 /** 年份取片名后面的四位，取不到当 0 处理 */
 function yearOf(v: Vod): number {
   const hit = /(\d{4})/.exec(String(v.year ?? ''))
@@ -78,6 +112,16 @@ export function Categories(): JSX.Element {
     // 换分类时新请求直接顶掉旧的；同分类滚动时不允许并发
     if (!reset && busyRef.current) return
     if (!reset && !hasMoreRef.current) return
+    // 首屏有内存缓存：先把图铺上，再静默刷新第一页
+    if (reset) {
+      const hit = FEED_CACHE.get(target)
+      if (hit && Date.now() - hit.at < FEED_TTL && hit.items.length) {
+        setItems(hit.items)
+        hasMoreRef.current = hit.hasMore
+        setHasMore(hit.hasMore)
+        pageRef.current = 0
+      }
+    }
     const seq = ++seqRef.current
     busyRef.current = true
     setLoading(true)
@@ -85,6 +129,9 @@ export function Categories(): JSX.Element {
     try {
       const res = await window.api.categoryFeed(siteCat, next)
       if (seq !== seqRef.current) return
+      if (reset && res.items.length) {
+        FEED_CACHE.set(target, { items: res.items, hasMore: res.hasMore, at: Date.now() })
+      }
       setItems((prev) => {
         if (reset) return res.items
         const seen = new Set(prev.map((v) => `${v.siteId}-${v.vodId}`))
@@ -105,14 +152,17 @@ export function Categories(): JSX.Element {
     }
   }, [])
 
-  // 换分类：清空重来
+  // 换分类：有内存缓存就直接铺上（不闪骨架），没有才清空等新的一页
   useEffect(() => {
     catRef.current = cat
     localStorage.setItem(LAST_KEY, cat)
     hasMoreRef.current = true
     pageRef.current = 0
-    setItems([])
-    setHasMore(true)
+    const hit = FEED_CACHE.get(cat)
+    const fresh = hit && Date.now() - hit.at < FEED_TTL && hit.items.length > 0
+    setItems(fresh ? hit.items : [])
+    setHasMore(fresh ? hit.hasMore : true)
+    setErr('')
     void load(cat, 0, true)
   }, [cat, load])
 

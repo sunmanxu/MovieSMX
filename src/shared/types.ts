@@ -239,6 +239,8 @@ export interface AppSettings {
   danmakuLineGap: number
   /** 弹幕滚动速度 px/s（默认 150，越大越快） */
   danmakuSpeed: number
+  /** 防止弹幕重叠：没空轨道就等一等，默认开 */
+  danmakuNoOverlap: boolean
   /** 豆瓣登录 Cookie（可选）：豆瓣对未登录 IP 一律 403 error 004，填了才抓得到评分 */
   doubanCookie?: string
 }
@@ -336,6 +338,8 @@ export const IPC = {
   winStateChanged: 'win:state-changed',
   winCloseRequest: 'win:close-request',
   winCloseAnswer: 'win:close-answer',
+  /** 鼠标侧键：上侧键=后退，下侧键=前进 */
+  navMouse: 'nav:mouse',
   winMini: 'win:mini',
   winMiniChanged: 'win:mini-changed',
   winPin: 'win:pin',

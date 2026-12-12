@@ -98,6 +98,12 @@ const api = {
       ): void => fn(s)
       ipcRenderer.on(IPC.winStateChanged, handler)
       return () => ipcRenderer.off(IPC.winStateChanged, handler)
+    },
+    /** 鼠标侧键：上侧键 back、下侧键 forward */
+    onMouseNav: (fn: (dir: 'back' | 'forward') => void) => {
+      const handler = (_e: unknown, dir: 'back' | 'forward'): void => fn(dir)
+      ipcRenderer.on(IPC.navMouse, handler)
+      return () => ipcRenderer.off(IPC.navMouse, handler)
     }
   }
 }

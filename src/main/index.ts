@@ -238,6 +238,14 @@ function createWindow(): void {
   win.on('enter-full-screen', pushState)
   win.on('leave-full-screen', pushState)
 
+  // 鼠标侧键：Windows 把它当「浏览器后退/前进」发 app-command，
+  // 这里只转发给界面，真正的跳转由 react-router 处理（首页 idx=0 时界面会忽略后退）
+  win.on('app-command', (_e, command) => {
+    if (!win || win.isDestroyed()) return
+    if (command === 'browser-backward') win.webContents.send(IPC.navMouse, 'back')
+    else if (command === 'browser-forward') win.webContents.send(IPC.navMouse, 'forward')
+  })
+
   // 站外链接一律丢给系统浏览器，别在播放器里开网页
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)

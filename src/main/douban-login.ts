@@ -24,11 +24,17 @@ export function doubanLogin(parent: BrowserWindow | null): Promise<DoubanLoginRe
     let timer: NodeJS.Timeout | undefined
 
     const w = new BrowserWindow({
-      width: 520,
-      height: 740,
+      // 横屏：豆瓣登录页竖着开会把「扫码 / 密码登录」右半边和第三方入口裁掉，
+      // 横过来才一行放得下，用户一眼能看到所有登录方式
+      width: 1180,
+      height: 780,
+      minWidth: 760,
+      minHeight: 520,
       parent: parent ?? undefined,
       modal: Boolean(parent),
       show: true,
+      resizable: true,
+      center: true,
       autoHideMenuBar: true,
       title: '登录豆瓣（登录成功后会自动关掉）',
       webPreferences: {
@@ -84,6 +90,16 @@ export function doubanLogin(parent: BrowserWindow | null): Promise<DoubanLoginRe
 
     w.on('closed', () => done({ ok: false, error: '窗口被关掉了，没有登录' }))
     w.webContents.on('did-fail-load', () => done({ ok: false, error: '豆瓣登录页没打开，检查一下网络' }))
+
+    // 豆瓣登录页整页 778 高、最小宽 1040，比横屏窗口还大一圈；
+    // 缩到 0.88 正好一屏放全（短信/密码两个 tab + 第三方入口都在），不用滚动
+    w.webContents.on('dom-ready', () => {
+      try {
+        w.webContents.setZoomFactor(0.88)
+      } catch {
+        /* 窗口已经关了 */
+      }
+    })
 
     void w.loadURL('https://accounts.douban.com/passport/login?redir=https%3A%2F%2Fwww.douban.com%2F')
   })
