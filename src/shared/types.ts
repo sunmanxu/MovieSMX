@@ -8,10 +8,24 @@ export interface Site {
   /** 接口地址，例：https://xx.com/api.php/provide/vod/ */
   api: string
   enabled: boolean
-  /** 站点类型：不填或 cms = 苹果 CMS JSON 接口；bili = B站适配；m3u = 点播 M3U；catvod/drpy/xbpq = JS 脚本源；catpaw = 猫源服务包 */
-  kind?: 'cms' | 'bili' | 'm3u' | 'catvod' | 'drpy' | 'xbpq' | 'catpaw'
+  /** 站点类型：不填或 cms = 苹果 CMS JSON 接口；bili = B站适配；m3u = 点播 M3U；catvod/drpy/xbpq = JS 脚本源；catpaw = 猫源服务包；jar = TVBox Java Spider；html = 网页规则站 */
+  kind?: 'cms' | 'bili' | 'm3u' | 'catvod' | 'drpy' | 'xbpq' | 'catpaw' | 'jar' | 'html'
   /** 第三方站点扩展参数（TVBox 的 ext 原样存成 JSON 字符串） */
   ext?: string
+  /** Java Spider 站点在配置里的原始 key（本地 id 会加订阅前缀防止冲突） */
+  runtimeKey?: string
+  /** Java Spider 根级 spider 地址（配置根字段，含可选的 ;md5; 校验后缀） */
+  spider?: string
+  /** Java Spider 站点级 jar 地址 */
+  jar?: string
+  /** 订阅配置地址，用来解析相对路径和区分运行实例 */
+  configUrl?: string
+  /** 网页规则站规则（JSON 字符串） */
+  rules?: string
+  /** 站点级请求头（JSON 字符串） */
+  header?: string
+  /** 暂不支持的原因（例如 Python 规则源），这类站点会保留展示但默认禁用 */
+  disabledReason?: string
   /** 上次同步时间 */
   syncedAt?: number
 }
@@ -421,11 +435,26 @@ export interface DanmakuResult {
   comments: DanmakuItem[]
   episodeTitle?: string
   animeTitle?: string
+  /** 通过 Bangumi 条目映射匹配时带上 subject ID，便于核对是否走了动漫优先链路 */
+  bangumiId?: number
   /** 有值说明这条是用户自己手动指定的条目，可以在弹窗里撤销 */
   picked?: string
   /** 合并了哪些源、各多少条（按条数从多到少） */
   sources?: DanmakuSourceStat[]
   error?: string
+  /** 网络/超时等临时错误为 true，界面可退避重试；明确没弹幕时不设 */
+  retryable?: boolean
+}
+
+/** 弹幕匹配附加信息：用于识别动漫并优先走 Bangumi → 弹弹play 映射 */
+export interface DanmakuFetchOptions {
+  year?: string
+  typeName?: string
+  classes?: string
+  /** 采集站里的别名/原名，Bangumi 搜索时兜底 */
+  alias?: string
+  /** 已知 Bangumi 条目 ID 时直接使用 */
+  bangumiId?: number
 }
 
 /** 手动搜弹幕时列出来的一个候选条目 */
@@ -674,7 +703,7 @@ export interface AppSettings {
   homeSub?: string
   /** 首页网格列数，0=按窗口自适应 */
   homeCols?: number
-  /** 空壳模式：首页只显示本地视频和 NAS 片库，隐藏在线找片与推荐入口 */
+  /** 空壳模式：首页只显示本地视频，隐藏在线找片与推荐入口 */
   libraryMode?: boolean
   /** 首页模块：精选口碑好片页签 */
   modPicks?: boolean
@@ -831,6 +860,11 @@ export interface SiteHealth {
   ms: number
   okAt: number
   failAt: number
+  /** 最近一次「数据源健康」探活的结果（用于没播过的源也能先按测活排序） */
+  probeOk?: number
+  probeFail?: number
+  probeMs?: number
+  probeAt?: number
 }
 
 export type SiteHealthMap = Record<string, SiteHealth>
@@ -852,6 +886,8 @@ export interface AppInfo {
   version: string
   userData: string
   platform: string
+  /** stable = 公开稳定版，internal = 工程版 */
+  channel?: 'stable' | 'internal'
 }
 
 /** 解析出来的可播地址 */
@@ -1112,6 +1148,52 @@ export interface NasSearchResult {
   errors?: string[]
 }
 
+/* ------------------------------------------------------------ 网盘直连 */
+
+export type PanProvider = 'baidu' | 'quark' | '115'
+
+export interface PanEntry {
+  id: string
+  name: string
+  type: 'folder' | 'video'
+  url?: string
+  size?: number
+  mtime?: number
+  /** 网盘直连：原始路径 / 缩略图代理地址 */
+  path?: string
+  thumb?: string
+}
+
+export interface PanBrowseResult {
+  ok: boolean
+  entries: PanEntry[]
+  error?: string
+  title?: string
+}
+
+export interface PanAccount {
+  loggedIn: boolean
+  provider?: PanProvider
+  userName?: string
+  avatar?: string
+  uk?: string
+  quotaUsed?: number
+  quotaTotal?: number
+}
+
+export interface PanQrStart {
+  ok: boolean
+  token?: string
+  qr?: string
+  error?: string
+}
+
+export interface PanQrPoll {
+  status: 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error'
+  account?: PanAccount
+  error?: string
+}
+
 /* --------------------------------------------------------------- D37 隐私空间 */
 
 export interface PrivacyStatus {
@@ -1222,6 +1304,22 @@ export interface SiteProbe {
   ok: boolean
   ms: number
   error?: string
+  /** 站点类型，用于设置页分类展示 */
+  kind?: string
+}
+
+/** 脚本 / Java Spider 运行时探测结果 */
+export interface RuntimeProbe {
+  java: {
+    ok: boolean
+    path?: string
+    version?: string
+    error?: string
+  }
+  spider: {
+    ok: boolean
+    error?: string
+  }
 }
 
 /** 弹幕节点连通性 */
@@ -1247,6 +1345,7 @@ export interface SourceHealthReport {
   ai: boolean
   stats: SiteHealthMap
   covers: { files: number; bytes: number }
+  runtime?: RuntimeProbe
 }
 
 /** 下载磁盘可用空间 */
@@ -1472,6 +1571,12 @@ export const IPC = {
   coverPrefetch: 'cover:prefetch',
   /** 个性化：选本地图片当软件底图 */
   pickBgImage: 'app:pick-bg-image',
+  /** 网盘直连：状态 / 扫码登录 / 退出 / 列目录 */
+  panStatus: 'pan:status',
+  panQrStart: 'pan:qr-start',
+  panQrPoll: 'pan:qr-poll',
+  panLogout: 'pan:logout',
+  panList: 'pan:list',
   /** D5 NAS：列表 / 保存 / 删除 / 测试 / 浏览 */
   nasList: 'nas:list',
   nasSave: 'nas:save',

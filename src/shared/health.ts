@@ -11,18 +11,39 @@ export const HEALTH_COOLDOWN = 10 * 60 * 1000
  */
 export function healthScore(map: SiteHealthMap | undefined, id: string): number {
   const h = map?.[id]
-  if (!h || h.ok + h.fail === 0) return 0.6
-  // 拉普拉斯平滑：一次成功不算封神，一次失败也不打入冷宫
-  let s = (h.ok + 0.5) / (h.ok + h.fail + 1)
-  const sample = h.ok + h.fail
-  // 连续多用几次仍明显播不成：不再只靠 10 分钟冷却，长期沉底，换源时自动排到最后
-  if (sample >= 3 && h.ok / sample < 0.35 && h.failAt >= h.okAt) s = Math.min(s, 0.08)
-  if (h.ms > 0) {
+  if (!h) return 0.6
+  const playSample = h.ok + h.fail
+  const probeSample = (h.probeOk ?? 0) + (h.probeFail ?? 0)
+  if (playSample === 0 && probeSample === 0) return 0.6
+  // 有播放样本按播放算；还没播过的源用测活结果先排（避免换片源时全是盲选）
+  let s = playSample > 0
+    ? (h.ok + 0.5) / (h.ok + h.fail + 1)
+    : (h.probeOk ?? 0) > 0 && (h.probeFail ?? 0) === 0
+      ? 0.78
+      : ((h.probeOk ?? 0) + 0.4) / ((h.probeOk ?? 0) + (h.probeFail ?? 0) + 1)
+  const sample = Math.max(playSample, probeSample)
+  if (playSample > 0) {
+    // 连续多用几次仍明显播不成：不再只靠 10 分钟冷却，长期沉底，换源时自动排到最后
+    if (playSample >= 3 && h.ok / playSample < 0.35 && h.failAt >= h.okAt) s = Math.min(s, 0.08)
+  } else if (probeSample >= 2 && (h.probeFail ?? 0) >= (h.probeOk ?? 0) + 1) {
+    s = Math.min(s, 0.25)
+  }
+  if (playSample > 0 && h.ms > 0) {
     if (h.ms <= 2500) s += 0.12
     else if (h.ms <= 6000) s += 0.05
     else if (h.ms >= 15000) s -= 0.15
+  } else if (playSample === 0 && (h.probeMs ?? 0) > 0) {
+    const pm = h.probeMs ?? 0
+    if (pm <= 1500) s += 0.12
+    else if (pm <= 4000) s += 0.05
+    else if (pm >= 10000) s -= 0.12
   }
-  if (h.failAt > h.okAt && Date.now() - h.failAt < HEALTH_COOLDOWN) s -= 0.2
+  if (playSample > 0 && h.failAt > h.okAt && Date.now() - h.failAt < HEALTH_COOLDOWN) s -= 0.2
+  if (playSample === 0 && probeSample > 0 && (h.probeFail ?? 0) > 0 && sample === probeSample) {
+    // 测活最近一次如果失败，先降权（用户重新体检成功会覆盖 probeOk 继续加分）
+    const lastFailed = (h.probeFail ?? 0) > (h.probeOk ?? 0)
+    if (lastFailed) s -= 0.15
+  }
   return Math.max(0, Math.min(1, s))
 }
 

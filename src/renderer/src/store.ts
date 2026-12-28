@@ -53,12 +53,12 @@ const initial: State = {
     autoNext: true,
     danmaku: true,
     danmakuOpacity: 0.85,
-    danmakuArea: 0.2,
+    danmakuArea: 0.25,
     danmakuShift: false,
     dockBar: false,
     videoZoom: 'default',
     decodeMode: 'hard',
-    danmakuFontSize: 25,
+    danmakuFontSize: 20,
     danmakuLineGap: 1.6,
     danmakuSpeed: 150,
     danmakuNoOverlap: true,
@@ -201,6 +201,28 @@ export async function addSub(url: string, name?: string): Promise<void> {
   await loadSubs()
   toast('订阅已添加，正在同步…')
   await syncAll()
+}
+
+/** 批量添加：逐条导入，最后统一刷新和同步一次，避免每加一条就全量同步 */
+export async function addSubs(urls: string[], name?: string): Promise<{ ok: number; errors: { url: string; error: string }[] }> {
+  const errors: { url: string; error: string }[] = []
+  let ok = 0
+  for (const raw of urls) {
+    const value = raw.trim()
+    if (!value) continue
+    try {
+      await window.api.subs.add(value, urls.length === 1 ? name : undefined)
+      ok++
+    } catch (err) {
+      errors.push({ url: value, error: cleanIpcError(err).message })
+    }
+  }
+  if (ok) {
+    await loadSubs()
+    toast(ok > 1 ? `已添加 ${ok} 个订阅，正在同步…` : '订阅已添加，正在同步…')
+    await syncAll()
+  }
+  return { ok, errors }
 }
 
 export async function removeSub(id: string): Promise<void> {

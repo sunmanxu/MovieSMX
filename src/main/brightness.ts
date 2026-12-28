@@ -8,6 +8,9 @@ import { join } from 'node:path'
  * 系统屏幕亮度：常驻调用 build/brightness/smx-brightness.exe。
  * 助手优先 DDC/CI（外接显示器 / 笔记本），不支持时退 WMI；
  * 两个都不支持就告诉渲染层走画面调暗兜底，避免手势完全没反应。
+ *
+ * 注意：这里管的是显示器硬件亮度（DDC/CI），和 HubSMX 调的是同一块屏幕；
+ * 播放器里的「画面亮度」是 CSS 滤镜，只影响本机播放画面，不在这里处理。
  */
 
 export interface DisplayBrightnessState {
@@ -17,13 +20,17 @@ export interface DisplayBrightnessState {
   error?: string
 }
 
+const SET_TIMEOUT_MS = 1200
+const GET_TIMEOUT_MS = 900
+
 let proc: ChildProcessWithoutNullStreams | null = null
 let initState: DisplayBrightnessState | null = null
 let initPromise: Promise<DisplayBrightnessState> | null = null
 let lastValue = 100
-let pending: number | null = null
-let busy = false
-let busyTimer: NodeJS.Timeout | null = null
+let pendingSet: number | null = null
+let inFlight: 'set' | 'get' | null = null
+let commandTimer: NodeJS.Timeout | null = null
+let getWaiters: Array<(value: number | null) => void> = []
 
 function helperPath(): string {
   const packed = join(process.resourcesPath ?? '', 'brightness', 'smx-brightness.exe')
@@ -35,37 +42,95 @@ function helperPath(): string {
   return packed
 }
 
-function clearBusyTimer(): void {
-  if (busyTimer) {
-    clearTimeout(busyTimer)
-    busyTimer = null
+function clearCommandTimer(): void {
+  if (commandTimer) {
+    clearTimeout(commandTimer)
+    commandTimer = null
   }
 }
 
-function sendSet(v: number): void {
+function resolveGetWaiters(value: number | null): void {
+  if (!getWaiters.length) return
+  const waiters = getWaiters
+  getWaiters = []
+  for (const resolve of waiters) resolve(value)
+}
+
+function finishCommand(value: number | null): void {
+  clearCommandTimer()
+  const kind = inFlight
+  inFlight = null
+  if (kind === 'get') resolveGetWaiters(value)
+  pumpCommands()
+}
+
+function armCommandTimer(ms: number): void {
+  clearCommandTimer()
+  // 个别显示器 DDC 会卡住：超时后放行下一条，不能把整条滑动拖死
+  commandTimer = setTimeout(() => {
+    commandTimer = null
+    finishCommand(null)
+  }, ms)
+}
+
+function pumpCommands(): void {
+  if (!proc || proc.killed || !initState?.supported || inFlight) return
+  // 读取请求优先放行，避免连续调亮度时后台同步的 get 被一直插队
+  if (getWaiters.length > 0) {
+    startGet()
+  } else if (pendingSet !== null) {
+    const next = pendingSet
+    pendingSet = null
+    startSet(next)
+  }
+}
+
+function startSet(v: number): void {
   if (!proc || proc.killed) {
-    busy = false
+    finishCommand(null)
     return
   }
-  busy = true
-  pending = null
-  clearBusyTimer()
+  inFlight = 'set'
+  armCommandTimer(SET_TIMEOUT_MS)
   try {
     proc.stdin.write(`set ${v}\n`)
   } catch {
-    busy = false
+    clearCommandTimer()
+    inFlight = null
+    try {
+      proc.kill()
+    } catch {
+      /* ignore */
+    }
     proc = null
+    initState = null
+    initPromise = null
+    resolveGetWaiters(null)
+  }
+}
+
+function startGet(): void {
+  if (!proc || proc.killed) {
+    finishCommand(null)
     return
   }
-  // 个别显示器 DDC 会卡住：超时后放行下一条，不能把整条滑动拖死
-  busyTimer = setTimeout(() => {
-    busy = false
-    if (pending !== null && proc) {
-      const next = pending
-      pending = null
-      sendSet(next)
+  inFlight = 'get'
+  armCommandTimer(GET_TIMEOUT_MS)
+  try {
+    proc.stdin.write('get\n')
+  } catch {
+    clearCommandTimer()
+    inFlight = null
+    try {
+      proc.kill()
+    } catch {
+      /* ignore */
     }
-  }, 1200)
+    proc = null
+    initState = null
+    initPromise = null
+    resolveGetWaiters(null)
+  }
 }
 
 function handleLine(line: string, resolveInit: (s: DisplayBrightnessState) => void): void {
@@ -80,6 +145,7 @@ function handleLine(line: string, resolveInit: (s: DisplayBrightnessState) => vo
     const reason = line.slice(8).trim() || 'unsupported'
     initState = { supported: false, value: lastValue, source: 'software', error: reason }
     resolveInit(initState)
+    finishCommand(null)
     try {
       proc?.kill()
     } catch {
@@ -91,28 +157,23 @@ function handleLine(line: string, resolveInit: (s: DisplayBrightnessState) => vo
   if (line.startsWith('VAL ')) {
     const v = Number(line.slice(4).trim())
     if (Number.isFinite(v)) lastValue = Math.min(100, Math.max(0, Math.round(v)))
-    clearBusyTimer()
-    busy = false
-    if (pending !== null && proc) {
-      const next = pending
-      pending = null
-      sendSet(next)
-    }
+    if (inFlight === 'get') finishCommand(lastValue)
+    else if (inFlight === 'set') finishCommand(lastValue)
     return
   }
   if (line.startsWith('ERR')) {
-    clearBusyTimer()
-    busy = false
-    if (pending !== null && proc) {
-      const next = pending
-      pending = null
-      sendSet(next)
-    }
+    if (inFlight) finishCommand(null)
   }
 }
 
 function ensureHelper(): Promise<DisplayBrightnessState> {
-  if (initState) return Promise.resolve(initState)
+  if (initState) {
+    if (!initState.supported) return Promise.resolve(initState)
+    if (proc && !proc.killed) return Promise.resolve(initState)
+    // 常驻助手意外退出：重新拉起
+    initState = null
+    initPromise = null
+  }
   if (initPromise) return initPromise
   initPromise = new Promise((resolve) => {
     let settled = false
@@ -163,31 +224,52 @@ function ensureHelper(): Promise<DisplayBrightnessState> {
       proc = null
     })
     proc.on('exit', () => {
-      clearBusyTimer()
-      busy = false
+      const wasSupported = initState?.supported === true
+      clearCommandTimer()
+      inFlight = null
+      pendingSet = null
+      resolveGetWaiters(null)
       proc = null
       if (!initState) {
         initState = { supported: false, value: lastValue, source: 'software', error: 'helper exited' }
         finish(initState)
+      } else if (wasSupported) {
+        // 运行中意外退出：缓存清掉，下次读取/设置时重新启动助手
+        initState = null
+        initPromise = null
       }
     })
   })
   return initPromise
 }
 
+function requestCurrentValue(): Promise<number | null> {
+  return new Promise((resolve) => {
+    if (!proc || proc.killed || !initState?.supported) {
+      resolve(null)
+      return
+    }
+    getWaiters.push(resolve)
+    pumpCommands()
+  })
+}
+
 export async function getDisplayBrightness(): Promise<DisplayBrightnessState> {
   const st = await ensureHelper()
-  return { ...st, value: lastValue }
+  if (!st.supported || !proc) return { ...st, value: lastValue }
+  // 真正让助手回读硬件亮度；超时或失败才退回缓存值
+  const value = await requestCurrentValue()
+  return { ...st, value: value ?? lastValue, source: 'system' }
 }
 
 export async function setDisplayBrightness(value: number): Promise<DisplayBrightnessState> {
   const v = Math.min(100, Math.max(0, Math.round(Number(value) || 0)))
   const st = await ensureHelper()
-  lastValue = v
   if (!st.supported || !proc) {
     return { supported: false, value: v, source: 'software', error: st.error }
   }
-  if (busy) pending = v
-  else sendSet(v)
+  lastValue = v
+  if (inFlight === null && pendingSet === null) startSet(v)
+  else pendingSet = v
   return { supported: true, value: v, source: 'system' }
 }

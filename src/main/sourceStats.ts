@@ -38,5 +38,25 @@ export function hit(siteId: string, ok: boolean, ms = 0): SiteHealthMap {
   return next
 }
 
+/** 记一次「数据源健康」探活：还没播过的源也能按测活速度和连通性先排个序 */
+export function probeHit(siteId: string, ok: boolean, ms = 0): SiteHealthMap {
+  if (!siteId) return store.get()
+  const cur = store.get()
+  const h: SiteHealth = cur[siteId] ?? { ok: 0, fail: 0, ms: 0, okAt: 0, failAt: 0 }
+  if (ok) {
+    h.probeOk = (h.probeOk ?? 0) + 1
+    if (ms > 0) {
+      const n = h.probeOk
+      h.probeMs = Math.round(h.probeMs && h.probeMs > 0 ? (h.probeMs * (n - 1) + ms) / n : ms)
+    }
+  } else {
+    h.probeFail = (h.probeFail ?? 0) + 1
+  }
+  h.probeAt = Date.now()
+  const next = { ...cur, [siteId]: h }
+  store.set(next)
+  return next
+}
+
 /** 一句话读数（界面上和主进程用同一个格式） */
 export { healthLabel }

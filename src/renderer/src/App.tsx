@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { followHasUpdate } from '@shared/follow'
 import { Sidebar } from '@/components/Sidebar'
@@ -10,23 +10,10 @@ import { CloseConfirm } from '@/components/CloseConfirm'
 import { DoubanMarkProvider } from '@/components/DoubanMarkMenu'
 import { DropZone } from '@/components/DropZone'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { AiChat } from '@/pages/AiChat'
-import { Detail } from '@/pages/Detail'
-import { Douban } from '@/pages/Douban'
-import { Bangumi } from '@/pages/Bangumi'
 import { Categories, warmCategoryFeeds } from '@/pages/Categories'
-import { Continue } from '@/pages/Continue'
-import { Live } from '@/pages/Live'
-import { Local } from '@/pages/Local'
-import { LibraryHome } from '@/pages/LibraryHome'
-import { Nas } from '@/pages/Nas'
-import { Privacy } from '@/pages/Privacy'
-import { Downloads } from '@/pages/Downloads'
-import { Player } from '@/pages/Player'
-import { Search } from '@/pages/Search'
-import { Settings } from '@/pages/Settings'
 import { init, useStore } from '@/store'
 import { applyLookTheme } from '@/lib/lookTheme'
+import { loadPage, prefetchPage } from '@/lib/pageChunks'
 import bgStars from '@/assets/bg-stars.jpg'
 import bgMist from '@/assets/bg-mist.jpg'
 import bgCity from '@/assets/bg-city.jpg'
@@ -38,25 +25,49 @@ import bgGold from '@/assets/bg-gold.jpg'
 import bgAurora from '@/assets/bg-aurora.jpg'
 import bgSakura from '@/assets/bg-sakura.jpg'
 
+// 首页和窗口框架直接渲染，其它页面只在进入对应路由时加载；悬停/空闲预热走同一份 loader。
+const AiChat = lazy(loadPage('ai'))
+const Bangumi = lazy(loadPage('bangumi'))
+const Continue = lazy(loadPage('continue'))
+const Detail = lazy(loadPage('detail'))
+const Douban = lazy(loadPage('douban'))
+const Downloads = lazy(loadPage('downloads'))
+const LibraryHome = lazy(loadPage('libraryHome'))
+const Live = lazy(loadPage('live'))
+const Local = lazy(loadPage('local'))
+const Nas = lazy(loadPage('nas'))
+const Pan = lazy(loadPage('pan'))
+const Player = lazy(loadPage('player'))
+const Privacy = lazy(loadPage('privacy'))
+const Search = lazy(loadPage('search'))
+const Settings = lazy(loadPage('settings'))
+
 function clampNum(raw: unknown, fallback: number, min: number, max: number): number {
   const n = Number(raw)
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback
 }
 
+function PageLoading(): JSX.Element {
+  return <div className="cat-empty" role="status">正在加载页面…</div>
+}
+
 function HomeRoute(): JSX.Element {
-  const libraryMode = useStore((s) => s.settings.libraryMode === true)
-  return libraryMode ? <LibraryHome /> : <Categories />
+  const mode = useStore((s) => (s.ready ? s.settings.libraryMode === true : undefined))
+  if (mode === undefined) return <PageLoading />
+  return mode ? <LibraryHome /> : <Categories />
 }
 
 function LibraryRoute(): JSX.Element {
-  const libraryMode = useStore((s) => s.settings.libraryMode === true)
-  return libraryMode ? <LibraryHome /> : <Navigate to="/" replace />
+  const mode = useStore((s) => (s.ready ? s.settings.libraryMode === true : undefined))
+  if (mode === undefined) return <PageLoading />
+  return mode ? <LibraryHome /> : <Navigate to="/" replace />
 }
 
 /** 在线找片相关页面：空壳模式下统一回「我的片库」 */
 function OnlineOnly({ children }: { children: JSX.Element }): JSX.Element {
-  const libraryMode = useStore((s) => s.settings.libraryMode === true)
-  return libraryMode ? <Navigate to="/" replace /> : children
+  const mode = useStore((s) => (s.ready ? s.settings.libraryMode === true : undefined))
+  if (mode === undefined) return <PageLoading />
+  return mode ? <Navigate to="/" replace /> : children
 }
 
 function Layout(): JSX.Element {
@@ -64,6 +75,7 @@ function Layout(): JSX.Element {
   const navigate = useNavigate()
   const toastText = useStore((s) => s.toast)
   const settings = useStore((s) => s.settings)
+  const ready = useStore((s) => s.ready)
   const libraryMode = settings.libraryMode === true
   const inPlayer = /^\/play\//.test(location.pathname)
   const follows = useStore((s) => s.follows)
@@ -84,11 +96,18 @@ function Layout(): JSX.Element {
     location.pathname === '/local' && Boolean(new URLSearchParams(location.search).get('p'))
   const bare = inPlayer || inLocalPlay
 
-  // 开机就把五个分类的首屏摸进内存，切过去不用等；空壳模式不碰在线源
+  // 等设置读取完再预热，避免按初始默认值为随后进入空壳模式的窗口发请求；
+  // 并让首屏先渲染/取图，后台预热和常用页 chunk 预取晚一点再开始。
   useEffect(() => {
-    if (libraryMode) return
-    warmCategoryFeeds()
-  }, [libraryMode])
+    if (!ready || libraryMode) return
+    const timer = window.setTimeout(() => {
+      warmCategoryFeeds()
+      prefetchPage('/settings')
+      prefetchPage('/continue')
+      prefetchPage('/local')
+    }, 1800)
+    return () => window.clearTimeout(timer)
+  }, [ready, libraryMode])
 
   /*
    * 主题色 / 氛围光 / 毛玻璃：设置一改立刻落到 :root 上，
@@ -166,6 +185,13 @@ function Layout(): JSX.Element {
     settings.textBrightness
   ])
 
+  // 系统双击打开文件时，接收方必须在常驻框架上，不能等本地播放路由挂载。
+  useEffect(() => {
+    return window.api.local.onOpen((p) => {
+      if (p) navigate(`/local?p=${encodeURIComponent(p)}`)
+    })
+  }, [navigate])
+
   // 点系统通知 / 托盘通知：直接进继续观看的「追剧中」筛选
   useEffect(() => {
     return window.api.follow.onOpen(() => navigate('/continue?tab=follow'))
@@ -176,6 +202,10 @@ function Layout(): JSX.Element {
   // 已经最新时前进是 no-op（history 库自己处理越界）。
   useEffect(() => {
     return window.api.win.onMouseNav((dir) => {
+      // 页面自己可以拦截侧键（例如网盘目录栈内后退/前进），未被拦截才走路由历史。
+      const ev = new CustomEvent('smx-mouse-nav', { cancelable: true, detail: dir })
+      window.dispatchEvent(ev)
+      if (ev.defaultPrevented) return
       const idx = Number((window.history.state as { idx?: number } | null)?.idx ?? 0)
       if (dir === 'back') {
         if (idx > 0) navigate(-1)
@@ -248,27 +278,30 @@ function Layout(): JSX.Element {
         {!bare ? <div id="catbar-host" className="catbar-host" /> : null}
         <div className="app-content">
           <ErrorBoundary resetKey={location.pathname + location.search}>
-            <Routes>
-              <Route path="/" element={<HomeRoute />} />
-              <Route path="/categories" element={<OnlineOnly><Categories /></OnlineOnly>} />
-              <Route path="/continue" element={<Continue />} />
-              <Route path="/follow" element={<Navigate to="/continue?tab=follow" replace />} />
-              <Route path="/search" element={<OnlineOnly><Search /></OnlineOnly>} />
-              <Route path="/detail/:siteId/:vodId" element={<Detail />} />
-              <Route path="/play/:siteId/:vodId/:line/:ep" element={<Player />} />
-              <Route path="/live" element={<OnlineOnly><Live /></OnlineOnly>} />
-              <Route path="/local" element={<Local />} />
-              <Route path="/nas" element={<Nas />} />
-              <Route path="/privacy" element={<Privacy />} />
-              <Route path="/downloads" element={<OnlineOnly><Downloads /></OnlineOnly>} />
-              <Route path="/library" element={<LibraryRoute />} />
-              <Route path="/douban" element={<OnlineOnly><Douban /></OnlineOnly>} />
-              <Route path="/bangumi" element={<OnlineOnly><Bangumi /></OnlineOnly>} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/ai" element={<OnlineOnly><AiChat /></OnlineOnly>} />
-              {/* 地址栏填了不认识的路径（旧书签、手敲 #/tv 之类）就别白屏，回首页 */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <Suspense fallback={<PageLoading />}>
+              <Routes>
+                <Route path="/" element={<HomeRoute />} />
+                <Route path="/categories" element={<OnlineOnly><Categories /></OnlineOnly>} />
+                <Route path="/continue" element={<Continue />} />
+                <Route path="/follow" element={<Navigate to="/continue?tab=follow" replace />} />
+                <Route path="/search" element={<OnlineOnly><Search /></OnlineOnly>} />
+                <Route path="/detail/:siteId/:vodId" element={<Detail />} />
+                <Route path="/play/:siteId/:vodId/:line/:ep" element={<Player />} />
+                <Route path="/live" element={<OnlineOnly><Live /></OnlineOnly>} />
+                <Route path="/local" element={<Local />} />
+                <Route path="/nas" element={<Nas />} />
+                <Route path="/pan" element={<Pan />} />
+                <Route path="/privacy" element={<Privacy />} />
+                <Route path="/downloads" element={<OnlineOnly><Downloads /></OnlineOnly>} />
+                <Route path="/library" element={<LibraryRoute />} />
+                <Route path="/douban" element={<OnlineOnly><Douban /></OnlineOnly>} />
+                <Route path="/bangumi" element={<OnlineOnly><Bangumi /></OnlineOnly>} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/ai" element={<OnlineOnly><AiChat /></OnlineOnly>} />
+                {/* 地址栏填了不认识的路径（旧书签、手敲 #/tv 之类）就别白屏，回首页 */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           </ErrorBoundary>
         </div>
       </main>

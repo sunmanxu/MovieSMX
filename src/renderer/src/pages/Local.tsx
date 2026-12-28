@@ -4,8 +4,11 @@ import Artplayer from 'artplayer'
 import type { LocalFolder, LocalVideo } from '@shared/types'
 import { Icon } from '@/components/Icon'
 import { CatBarPortal } from '@/components/CatBarPortal'
-import { PlayerBar } from '@/components/PlayerBar'
+import { PlayerBar, rememberTitleVolume } from '@/components/PlayerBar'
+import { PlayerGestureHud } from '@/components/PlayerGestureHud'
 import { fmtTime } from '@/lib/format'
+import { attachPlayerGestures, usePlayerBrightness } from '@/lib/playerGestures'
+import type { AdjustKind, HoldPillState } from '@/lib/playerGestures'
 import { useAnime4kUpscale } from '@/lib/anime4k/useUpscale'
 import { normalizeUpscaleTier } from '@/lib/anime4k/options'
 import { useAiUpscale } from '@/lib/anime4k/useAiUpscale'
@@ -95,9 +98,16 @@ export function Local(): JSX.Element {
   const [started, setStarted] = useState(false)
   const lastSave = useRef(0)
   const listRef = useRef<HTMLDivElement>(null)
+  const [holdPill, setHoldPill] = useState<HoldPillState | null>(null)
+  const [zoneHint, setZoneHint] = useState<{ kind: AdjustKind } | null>(null)
+  const { videoBrightRef, hwBrightRef, refreshHwBright } = usePlayerBrightness(art)
+  const titleRef = useRef('')
+  const holdRateRef = useRef(settings.holdRate ?? 2)
+  holdRateRef.current = settings.holdRate ?? 2
 
   const files = folder?.files ?? []
   const current = files[index] ?? null
+  titleRef.current = current?.name ?? ''
 
   /* 打开一个路径（也用于切换播放列表里的某一集） */
   const open = useCallback(
@@ -135,13 +145,6 @@ export function Local(): JSX.Element {
       document.title = 'MovieSMX'
     }
   }, [paramPath, current])
-
-  /* 主进程把「双击进来的文件」推过来时，直接换页面 */
-  useEffect(() => {
-    return window.api.local.onOpen((p) => {
-      if (p) navigate(`/local?p=${encodeURIComponent(p)}`)
-    })
-  }, [navigate])
 
   /* 在线播放页靠 body.mx-idle 收顶栏；本地页不参与这套计时，
      但从那边退出来时可能带着这个 class，顶栏会一直是隐身且点不动的状态。
@@ -239,6 +242,19 @@ export function Local(): JSX.Element {
     artRef.current = art
     setArt(art)
 
+    /* 本地播放器也接同一套画面快捷操作：滚轮音量/亮度、右键拖动调速、长按加速、上下拖亮度/音量 */
+    const detachGestures = attachPlayerGestures({
+      art,
+      stage: el,
+      videoBrightRef,
+      hwBrightRef,
+      refreshHwBright,
+      getHoldRate: () => holdRateRef.current,
+      onPill: setHoldPill,
+      onZone: setZoneHint,
+      onRememberVolume: (nv) => rememberTitleVolume(titleRef.current, nv)
+    })
+
     /* 上次看到哪：离结尾不到 10 秒就当看完了，从头开始 */
     const saved = readPos(current.path)
     let probeTimer = 0
@@ -304,6 +320,7 @@ export function Local(): JSX.Element {
 
     return () => {
       window.clearTimeout(probeTimer)
+      detachGestures()
       art.destroy(false)
       artRef.current = null
       setArt(null)
@@ -566,9 +583,13 @@ export function Local(): JSX.Element {
   }
 
   /* ------------------------------- 播放页 ------------------------------- */
+  const playerRoot = art
+    ? ((art as unknown as { template?: { $player?: HTMLElement | null } }).template?.$player ?? null)
+    : null
   return (
     <div className={`local-page${rail ? ' with-rail' : ''}`}>
       <div className="local-stage" ref={stageRef} />
+      <PlayerGestureHud root={playerRoot} zone={zoneHint} pill={holdPill} />
       <div className="local-top">
         <button
           type="button"

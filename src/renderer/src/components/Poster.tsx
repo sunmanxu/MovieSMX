@@ -38,7 +38,8 @@ const isHttp = (u: string): boolean => /^https?:\/\//i.test(u)
  */
 export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge, eager, thumb = true }: Props): JSX.Element {
   const [broken, setBroken] = useState(false)
-  const [near, setNear] = useState(false)
+  // 明确要求立即加载的卡片首轮渲染就挂 <img>，不等 layout effect 再补渲染。
+  const [near, setNear] = useState(() => Boolean(eager))
   const [loaded, setLoaded] = useState(false)
   /** 同片别站的海报，原图彻底废了才用 */
   const [alts, setAlts] = useState<string[]>([])
@@ -49,7 +50,7 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
   const retryRef = useRef(0)
   const askedAlt = useRef(false)
   const box = useRef<HTMLDivElement>(null)
-  const key = year !== undefined ? metaKeyOf(name, year) : ''
+  const key = !noBadge && year !== undefined ? metaKeyOf(name, year) : ''
   const rating = useStore((s) => (key ? s.ratings[key] : undefined))
 
   /*
@@ -59,11 +60,12 @@ export function Poster({ src, name, year, sub, siteId, vodId, className, noBadge
    */
   useLayoutEffect(() => {
     const el = box.current
+    if (near) return
     if (eager) {
       setNear(true)
       return
     }
-    if (!el || near) return
+    if (!el) return
     const r = el.getBoundingClientRect()
     const vh = window.innerHeight || 800
     if (r.bottom > -1000 && r.top < vh + 1000) {

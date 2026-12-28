@@ -54,6 +54,11 @@ import type {
   NasSearchResult,
   NasSource,
   NasSourceInput,
+  PanAccount,
+  PanBrowseResult,
+  PanProvider,
+  PanQrPoll,
+  PanQrStart,
   P2POffer,
   P2PPeer,
   P2PReceiveResult,
@@ -136,6 +141,13 @@ declare global {
         syncAll: () => Promise<Subscription[]>
         openCatPaw: (id: string) => Promise<string>
       }
+      pan: {
+        status: (provider?: PanProvider) => Promise<PanAccount>
+        qrStart: (provider?: PanProvider) => Promise<PanQrStart>
+        qrPoll: (token: string) => Promise<PanQrPoll>
+        logout: (provider?: PanProvider) => Promise<PanAccount>
+        list: (provider?: PanProvider, dir?: string) => Promise<PanBrowseResult>
+      }
       nas: {
         list: () => Promise<NasSource[]>
         save: (input: NasSourceInput) => Promise<NasSource>
@@ -198,13 +210,18 @@ declare global {
       others: (siteId: string, vodId: string, name: string, streamId?: string) => Promise<Vod[]>
       onOthersChunk: (fn: (streamId: string, list: Vod[]) => void) => () => void
       allLines: (siteId: string, vodId: string, name: string) => Promise<import('@shared/types').AllLineItem[]>
-      probeLine: (siteId: string, vodId: string, lineIndex: number) => Promise<{ ok: boolean; reason?: string }>
+      probeLine: (
+        siteId: string,
+        vodId: string,
+        lineIndex: number
+      ) => Promise<{ ok: boolean; reason?: string; width?: number; height?: number }>
       danmaku: (
         name: string,
         epLabel: string,
         epIndex: number,
         merge?: boolean,
-        onlyDandan?: boolean
+        onlyDandan?: boolean,
+        options?: import('@shared/types').DanmakuFetchOptions
       ) => Promise<DanmakuResult>
       danmakuSearch: (keyword: string, onlyDandan?: boolean) => Promise<DanmakuHit[]>
       danmakuPick: (

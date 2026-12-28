@@ -23,6 +23,13 @@ const api = {
     syncAll: () => ipcRenderer.invoke(IPC.subsSyncAll),
     openCatPaw: (id: string) => ipcRenderer.invoke(IPC.subsOpenCatPaw, id)
   },
+  pan: {
+    status: (provider?: string) => ipcRenderer.invoke(IPC.panStatus, provider),
+    qrStart: (provider?: string) => ipcRenderer.invoke(IPC.panQrStart, provider),
+    qrPoll: (token: string) => ipcRenderer.invoke(IPC.panQrPoll, token),
+    logout: (provider?: string) => ipcRenderer.invoke(IPC.panLogout, provider),
+    list: (provider?: string, dir?: string) => ipcRenderer.invoke(IPC.panList, provider, dir ?? '')
+  },
   nas: {
     list: () => ipcRenderer.invoke(IPC.nasList),
     save: (input: unknown) => ipcRenderer.invoke(IPC.nasSave, input),
@@ -100,8 +107,14 @@ const api = {
     ipcRenderer.invoke(IPC.allLines, siteId, vodId, name),
   probeLine: (siteId: string, vodId: string, lineIndex: number) =>
     ipcRenderer.invoke(IPC.probeLine, siteId, vodId, lineIndex),
-  danmaku: (name: string, epLabel: string, epIndex: number, merge?: boolean, onlyDandan?: boolean) =>
-    ipcRenderer.invoke(IPC.danmaku, name, epLabel, epIndex, merge, onlyDandan),
+  danmaku: (
+    name: string,
+    epLabel: string,
+    epIndex: number,
+    merge?: boolean,
+    onlyDandan?: boolean,
+    options?: import('@shared/types').DanmakuFetchOptions
+  ) => ipcRenderer.invoke(IPC.danmaku, name, epLabel, epIndex, merge, onlyDandan, options),
   danmakuSearch: (keyword: string, onlyDandan?: boolean) =>
     ipcRenderer.invoke(IPC.danmakuSearch, keyword, onlyDandan),
   danmakuPick: (

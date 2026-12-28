@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { toast, updateSettings, useStore } from '@/store'
 import { followHasUpdate } from '@shared/follow'
 import { Icon } from './Icon'
+import { prefetchPage } from '@/lib/pageChunks'
 import logo64 from '@/assets/logo-64.png'
 import logo128 from '@/assets/logo-128.png'
 
@@ -14,6 +15,7 @@ const NAV: { to: string; label: string; icon?: NavIcon; glyph?: string; end?: bo
   { to: '/live', label: '电视直播', icon: 'live' },
   { to: '/local', label: '本地视频', icon: 'folder' },
   { to: '/nas', label: 'NAS 片库', glyph: 'NAS' },
+  { to: '/pan', label: '网盘', glyph: '盘' },
   { to: '/downloads', label: '下载', icon: 'download' },
   { to: '/douban', label: '豆瓣', glyph: '豆' },
   { to: '/bangumi', label: 'Bangumi', glyph: 'B' },
@@ -27,7 +29,7 @@ const AS_HOME = [/^\/detail\//, /^\/search/, /^\/play\//, /^\/categories/, /^\/l
 const SIDEBAR_KEY = 'moviesmx.sidebarExpanded'
 const REPO = 'https://github.com/sunmanxu/MovieSMX'
 
-const LIBRARY_TABS = new Set(['/', '/continue', '/local', '/nas', '/privacy', '/settings'])
+const LIBRARY_TABS = new Set(['/', '/continue', '/local', '/nas', '/pan', '/privacy', '/settings'])
 
 export function Sidebar(): JSX.Element {
   const subs = useStore((s) => s.subs)
@@ -80,6 +82,8 @@ export function Sidebar(): JSX.Element {
             to={item.to}
             end={item.end}
             title={item.label}
+            onMouseEnter={() => prefetchPage(item.to)}
+            onFocus={() => prefetchPage(item.to)}
             className={({ isActive }) => {
               const hit = isActive || (item.to === '/' && AS_HOME.some((re) => re.test(path)))
               return `nav-item${hit ? ' active' : ''}`

@@ -358,8 +358,18 @@ export function Continue(): JSX.Element {
   const updateCount = follows.filter((f) => followHasUpdate(f)).length
   const lastCheck = follows.reduce((max, f) => Math.max(max, f.checkedAt || 0), 0)
 
-  const deleteRecord = (item: HistoryItem): void => {
-    void window.api.library.removeHistory(item.siteId, item.vodId).then(() => void loadLibrary())
+  const deleteRecord = (group: HistoryGroup): void => {
+    // 继续观看把同名影片/剧集合成一张卡，可能来自多个站点或片源；
+    // 只删当前展示的那一条，下一轮就会换组里另一条顶上来，看起来像要删两次。
+    const pairs = new Map<string, { siteId: string; vodId: string }>()
+    for (const h of group.items) {
+      const key = `${h.siteId}\u0000${h.vodId}`
+      if (!pairs.has(key)) pairs.set(key, { siteId: h.siteId, vodId: h.vodId })
+    }
+    if (!pairs.size) return
+    void Promise.all(
+      [...pairs.values()].map(({ siteId, vodId }) => window.api.library.removeHistory(siteId, vodId))
+    ).then(() => void loadLibrary())
   }
 
   const dropFavorite = (f: FavoriteItem): void => {
@@ -404,8 +414,8 @@ export function Continue(): JSX.Element {
       })
     }
     if (entry.history) {
-      const item = entry.history.item
-      extras.push({ label: '删除观看记录', danger: true, onClick: () => deleteRecord(item) })
+      const group = entry.history.group
+      extras.push({ label: '删除观看记录', danger: true, pinTop: true, onClick: () => deleteRecord(group) })
     }
     if (entry.favorite) {
       const f = entry.favorite

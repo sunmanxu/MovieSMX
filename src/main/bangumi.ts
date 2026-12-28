@@ -216,6 +216,23 @@ function writeLocal(items: BangumiItem[]): void {
   bgmStore.flush()
 }
 
+/** 本地 Bangumi 追番/追剧条目，供弹幕按 Bangumi ID 优先匹配复用 */
+export function bangumiLocalItems(): Array<{
+  id: number
+  title: string
+  name: string
+  nameCn: string
+  year: string
+}> {
+  return readLocal().map(({ id, title, name, nameCn, year }) => ({
+    id,
+    title,
+    name,
+    nameCn,
+    year
+  }))
+}
+
 function upsertLocal(item: BangumiItem): void {
   const list = readLocal()
   const idx = list.findIndex((x) => x.id === item.id)

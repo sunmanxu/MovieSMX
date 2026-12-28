@@ -76,6 +76,8 @@ export function TodayHero({
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
   const hoverTimer = useRef(0)
+  // 当前片单的剧照：null 表示已由主图发起，其它条目保留预取 Image。
+  const stillPreloads = useRef(new Map<string, HTMLImageElement | null>())
   /** 一次悬停切换后锁住，鼠标离开迷你卡片区才解锁，避免轨道移动后指针落到下一张上连环切换 */
   const hoverLocked = useRef(false)
   /** 当前这部的详情接口结果（剧情简介 / 导演 / 主演），按站点+影片缓存 */
@@ -169,9 +171,24 @@ export function TodayHero({
     hoverTimer.current = 0
   }
 
+  const preloadStill = (it: TodayPick | undefined): void => {
+    if (!it?.still) return
+    const url = imgUrl(it.still, refererOf(it))
+    const seen = stillPreloads.current
+    if (seen.has(url)) return
+    const im = new Image()
+    im.decoding = 'async'
+    im.fetchPriority = 'low'
+    // 后台预取失败不循环重试；切到这张时由可见主图接管及回退。
+    seen.set(url, im)
+    im.src = url
+  }
+
   const armHoverSwitch = (i: number): void => {
     if (hoverLocked.current || i === safeActive) return
     cancelHoverSwitch()
+    // 悬停延迟的 220ms 里先把这张大图准备好，真正切过去时不至于闪白。
+    preloadStill(items[i])
     hoverTimer.current = window.setTimeout(() => {
       if (hoverLocked.current) return
       hoverLocked.current = true
@@ -193,14 +210,32 @@ export function TodayHero({
     return () => window.clearTimeout(t)
   }, [safeActive, paused, items.length])
 
-  // 其它几张的横图提前走一遍图片缓存，切换时不闪白
+  // 主图由可见的 <img> 请求；只预取下一张/上一张的大图，不再把整批剧照一次搬下来。
   useEffect(() => {
-    for (const it of items) {
-      if (!it.still) continue
-      const im = new Image()
-      im.src = imgUrl(it.still, refererOf(it))
+    if (!items.length) return
+    const keys = new Set<number>([safeActive])
+    if (items.length > 1) {
+      keys.add((safeActive + 1) % items.length)
+      keys.add((safeActive - 1 + items.length) % items.length)
     }
-  }, [items])
+    const urls = new Set<string>()
+    for (const i of keys) {
+      const it = items[i]
+      if (it?.still) urls.add(imgUrl(it.still, refererOf(it)))
+    }
+    const seen = stillPreloads.current
+    for (const url of seen.keys()) {
+      if (!urls.has(url)) seen.delete(url)
+    }
+    if (current?.still) {
+      const visible = imgUrl(current.still, refererOf(current))
+      if (!seen.has(visible)) seen.set(visible, null)
+    }
+    for (const i of keys) {
+      const it = items[i]
+      if (it && it !== current) preloadStill(it)
+    }
+  }, [items, safeActive, current])
 
   // 搜索接口有时不带完整简介，切到某部时补拉一次详情（剧情、导演、主演、集数备注）
   useEffect(() => {

@@ -18,7 +18,7 @@ import type {
   SourceHealthReport
 } from '@shared/types'
 import {
-  addSub,
+  addSubs,
   checkFollows,
   loadFollows,
   loadLibrary,
@@ -338,6 +338,28 @@ function HealthPanel(): JSX.Element {
       </div>
 
       <div className="kv">
+        <div className="kv-key">脚本与爬虫运行时</div>
+        <div className="kv-value health-list">
+          <span
+            className={`health-chip${report?.runtime?.java.ok ? ' is-ok' : ' is-bad'}`}
+            title={report?.runtime?.java.ok ? report.runtime.java.path : report?.runtime?.java.error || '正在检测 Java 21'}
+          >
+            <i className="health-dot" />
+            Java {report?.runtime?.java.ok ? `v${report.runtime.java.version}` : '未就绪'}
+            {report?.runtime?.java.ok ? <em>已检测到</em> : <em>{report?.runtime?.java.error || '未检测'}</em>}
+          </span>
+          <span
+            className={`health-chip${report?.runtime?.spider.ok ? ' is-ok' : ' is-bad'}`}
+            title={report?.runtime?.spider.ok ? 'Java Spider 运行时已就绪，可以在 TVBox 源里导入 csp_ 爬虫' : report?.runtime?.spider.error || '未就绪'}
+          >
+            <i className="health-dot" />
+            Java Spider {report?.runtime?.spider.ok ? '已就绪' : '不可用'}
+            {report?.runtime?.spider.ok ? <em>csp_ 源可运行</em> : <em>{report?.runtime?.spider.error || '缺少运行时'}</em>}
+          </span>
+        </div>
+      </div>
+
+      <div className="kv">
         <div className="kv-key">采集站点</div>
         <div className="kv-value health-list">
           {!report && busy ? <span className="muted">正在探测…</span> : null}
@@ -347,18 +369,27 @@ function HealthPanel(): JSX.Element {
             const sample = stat ? stat.ok + stat.fail : 0
             const rate = sample > 0 ? Math.round(((stat?.ok ?? 0) / sample) * 100) : null
             const playText = stat && sample > 0 ? healthLabel(stat).replace(/^成功率/, '播放') : ''
+            const probeText = stat?.probeAt
+              ? stat.probeMs
+                ? `测活 ${stat.probeMs}ms`
+                : '测活通过'
+              : ''
+            const kindTag = s.kind === 'jar' ? 'Spider' : s.kind === 'html' ? '网页' : ''
             const probeAt = new Date(report.at).toLocaleString('zh-CN', { hour12: false })
             return (
               <span
                 key={s.id}
                 className={`health-chip${s.ok ? ' is-ok' : ' is-bad'}`}
-                title={`${s.name} · 最近测活 ${probeAt} · ${s.ok ? `接口正常 ${s.ms} ms` : `接口失败：${s.error || '无响应'}`}${playText ? ` · ${playText}` : ' · 暂无播放样本'}`}
+                title={`${s.name}${kindTag ? ` · ${kindTag}` : ''} · 最近测活 ${probeAt} · ${s.ok ? `接口正常 ${s.ms} ms` : `接口失败：${s.error || '无响应'}`}${playText ? ` · ${playText}` : ' · 暂无播放样本'}`}
               >
                 <i className="health-dot" />
                 {s.name}
+                {kindTag ? <em>{kindTag}</em> : null}
                 <em>{s.ok ? `${s.ms}ms` : s.error || '失败'}</em>
                 {rate !== null ? (
                   <em className={`health-chip-stat${rate < 50 ? ' is-low' : ''}`}>播放 {playText.replace(/^播放 /, '')}</em>
+                ) : probeText ? (
+                  <em className="health-chip-stat">{probeText}</em>
                 ) : (
                   <em className="health-chip-stat">暂无播放样本</em>
                 )}
@@ -563,8 +594,8 @@ const SETTINGS_SECTIONS: {
     id: 'add-sub',
     group: 'source',
     title: '添加订阅',
-    desc: '支持 TVBox 整包/多仓 JSON、苹果CMS 单接口、M3U 点播、猫源 .js.md5、JS 脚本，或本机路径',
-    keywords: 'tvbox 多仓 m3u 猫源 catpaw js 订阅 片源 添加 地址 路径 json'
+    desc: '支持 TVBox 整包/多仓 JSON、苹果CMS（JSON/XML）接口、M3U 点播、猫源 .js.md5、JS 脚本、Java Spider、网页规则站，或本机路径',
+    keywords: 'tvbox 多仓 m3u 猫源 catpaw js 订阅 片源 添加 地址 路径 json xml spider'
   },
   {
     id: 'subs',
@@ -870,11 +901,25 @@ export function Settings(): JSX.Element {
     if (!value) return
     setBusy('add')
     try {
-      await addSub(value, name.trim() || undefined)
-      setUrl('')
-      setName('')
-    } catch (err) {
-      window.alert(`添加失败：${(err as Error).message}`)
+      const isInlineConfig = /^[\[{]/.test(value)
+      const list = isInlineConfig
+        ? [value]
+        : [...new Set(value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))]
+      const { ok, errors } = await addSubs(list, name.trim() || undefined)
+      if (errors.length) {
+        const detail = errors
+          .slice(0, 4)
+          .map((e) => `${e.url.length > 60 ? `${e.url.slice(0, 60)}…` : e.url}\n  ${e.error}`)
+          .join('\n')
+        window.alert(`添加完成${ok ? ` ${ok} 个成功` : ''}，有 ${errors.length} 个失败：\n\n${detail}${errors.length > 4 ? '\n…' : ''}`)
+      }
+      if (!errors.length) {
+        setUrl('')
+        setName('')
+      } else if (list.length > 1) {
+        // 批量里失败的地址留在输入框里，方便改完再试
+        setUrl(errors.map((e) => e.url).join('\n'))
+      }
     } finally {
       setBusy('')
     }
@@ -970,7 +1015,7 @@ export function Settings(): JSX.Element {
           <section className={secClass('add-sub')} style={secStyle('add-sub')}>
             <div className="section-head">
               <h3 className="section-title">添加订阅</h3>
-          <span className="section-more muted">支持 TVBox 整包/多仓 JSON、苹果CMS 单接口、M3U 点播、猫源 .js.md5、JS 脚本或本机路径</span>
+          <span className="section-more muted">支持 TVBox 整包/多仓 JSON、苹果CMS（JSON/XML）接口、M3U 点播、猫源 .js.md5、JS 脚本、Java Spider、网页规则站，可粘贴配置内容或多行地址批量添加；暂不支持 Python .py 规则源、需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫</span>
         </div>
         <div className="panel">
           <div className="form-row">
@@ -983,13 +1028,14 @@ export function Settings(): JSX.Element {
               />
             </label>
             <label className="field grow">
-              <span className="field-label">订阅地址 / 本地路径</span>
-              <input
+              <span className="field-label">订阅地址 / 本地路径 / 粘贴配置内容</span>
+              <textarea
                 value={url}
-                placeholder="https://…/tvbox.json、…/index.js.md5、…/playlist.m3u 或 E:\config\api.json"
+                rows={2}
+                placeholder="https://…/tvbox.json、…/index.js.md5、…/playlist.m3u、E:\config\api.json；也可直接粘贴整段 JSON，或一行一个地址批量添加"
                 onChange={(e) => setUrl(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void submit()
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void submit()
                 }}
               />
             </label>
@@ -997,6 +1043,9 @@ export function Settings(): JSX.Element {
               {busy === 'add' ? <span className="spin" /> : <Icon name="plus" size={14} />} 添加
             </button>
           </div>
+          <p className="muted kv-hint" style={{ margin: '0 16px 14px' }}>
+            暂不支持：Python .py 规则源、需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫。导入后会自动跳过不支持的站点并显示「跳过 N」。
+          </p>
         </div>
       </section>
 
@@ -1021,7 +1070,14 @@ export function Settings(): JSX.Element {
 
         {subs.length ? (
           <div className="sub-list">
-            {subs.map((sub) => (
+            {subs.map((sub) => {
+              const usable = sub.sites.filter((s) => s.enabled && !s.disabledReason).length
+              const skipped = sub.sites.filter((s) => s.disabledReason)
+              const skippedTitle = skipped
+                .slice(0, 8)
+                .map((s) => `${s.name}：${s.disabledReason}`)
+                .join('\n')
+              return (
               <div className={`sub-item${sub.enabled ? '' : ' off'}`} key={sub.id}>
                 <button
                   type="button"
@@ -1037,7 +1093,16 @@ export function Settings(): JSX.Element {
                 <div className="sub-main">
                   <div className="sub-name">
                     {sub.name}
-                    <span className="tag">{sub.sites.length} 站点</span>
+                    <span className="tag" title={`可在搜索/播放中使用的站点 ${usable} 个，已跳过 ${skipped.length} 个`}>
+                      {usable === sub.sites.length
+                        ? `${sub.sites.length} 站点`
+                        : `可用 ${usable} / 共 ${sub.sites.length} 站点`}
+                    </span>
+                    {skipped.length ? (
+                      <span className="tag" title={skippedTitle || undefined}>
+                        跳过 {skipped.length}
+                      </span>
+                    ) : null}
                     {sub.sourceType === 'catpaw' ? <span className="tag">猫源</span> : null}
                     {sub.sourceType === 'm3u' ? <span className="tag">M3U</span> : null}
                     {sub.sourceType === 'js' ? <span className="tag">JS</span> : null}
@@ -1099,7 +1164,8 @@ export function Settings(): JSX.Element {
                   </button>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         ) : (
           <div className="empty">
@@ -1238,6 +1304,8 @@ export function Settings(): JSX.Element {
             <div className="kv-key">快捷键</div>
             <div className="kv-value muted">
               空格 播放/暂停 · ← → 快退/快进 · ↑ ↓ 音量 · F 全屏 · Esc 返回 · / 搜索
+              <br />
+              鼠标：滚轮调音量 · Ctrl+滚轮画面亮度（CSS 滤镜，仅本机播放画面，不同步） · Shift+滚轮显示器亮度（硬件，需与 HubSMX 同步） · 右键按住左右拖调速 · 左键上下拖调亮度/音量 · 左键长按左右拖调速
             </div>
           </div>
         </div>
@@ -1383,20 +1451,6 @@ export function Settings(): JSX.Element {
           <div className="rel-fold-body">
             <ReleaseGroup label="电脑端 · Windows" data={rel.pc} withQr={false} />
             <ReleaseGroup label="安卓融合端 · 兼容平板与手机" data={rel.phone} withQr />
-            <div className="kv">
-              <div className="kv-key">怎么装</div>
-              <div className="kv-value muted">
-                电脑端点「下载」拿安装包；安卓融合端平板、手机都能装，点「扫码」，相机扫一下直接下。
-                「复制链接」给的是镜像地址，国内不翻墙也能打开；安卓会提示「未知来源」，允许一次就行。
-              </div>
-            </div>
-            <div className="kv">
-              <div className="kv-key">下载次数</div>
-              <div className="kv-value muted">
-                「下载 N 次」来自 GitHub Releases 附件的累计计数，只能大致看出各版本的使用分布；
-                通过镜像、网盘转发或离线安装的不会计入，所以不等于独立用户数。
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -2324,7 +2378,7 @@ function DanmakuPanel(): JSX.Element {
             <span />
           </button>
           <span className="muted kv-hint">
-            开启后不用下面的本地多平台聚合，直接走弹弹play匹配片名和分集；关掉就恢复原来的多源方式。设置会一直保存。
+            开启后优先只用弹弹play匹配片名和分集；弹弹play缺这一集时自动用本地多平台聚合兜底。关掉就恢复原来的多源方式。设置会一直保存。
           </span>
         </div>
       </div>

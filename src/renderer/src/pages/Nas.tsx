@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import Artplayer from 'artplayer'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import type { NasEntry, NasKind, NasSource, NasSourceInput } from '@shared/types'
 import { Icon } from '@/components/Icon'
 import { CatBarPortal } from '@/components/CatBarPortal'
+import { PanPlayer } from '@/components/PanPlayer'
 import { LibraryModeDialogs, useLibraryModeControl } from '@/components/LibraryModeControl'
 
-const KINDS: { v: NasKind; label: string }[] = [
-  { v: 'openlist', label: 'OpenList / AList（登录网盘）' },
-  { v: 'smb', label: 'SMB / 共享文件夹' },
-  { v: 'webdav', label: 'WebDAV' },
-  { v: 'emby', label: 'Emby' },
-  { v: 'jellyfin', label: 'Jellyfin' },
-  { v: 'plex', label: 'Plex' }
-]
+const KINDS: NasKind[] = ['openlist', 'smb', 'webdav', 'emby', 'jellyfin', 'plex']
 
 const KIND_LABEL: Record<NasKind, string> = {
   smb: 'SMB',
@@ -21,6 +15,128 @@ const KIND_LABEL: Record<NasKind, string> = {
   emby: 'Emby',
   jellyfin: 'Jellyfin',
   plex: 'Plex'
+}
+
+const KIND_META: Record<
+  NasKind,
+  { name: string; en: string; desc: string; feats: string[]; points: string[]; glyph: string }
+> = {
+  smb: {
+    name: 'SMB / 共享文件夹',
+    en: 'SMB SHARE',
+    desc: '接入局域网里的共享文件夹，像本地视频一样直接浏览和播放。',
+    feats: ['局域网', '直连播放', '免转码'],
+    points: ['自动扫描主机上的共享文件夹', '支持子目录与视频直连播放', '账号密码只保存在本机并加密存储'],
+    glyph: 'S'
+  },
+  webdav: {
+    name: 'WebDAV',
+    en: 'WEBDAV',
+    desc: '连接 NAS 或网盘提供的 WebDAV 服务，目录清晰，点开即播。',
+    feats: ['远程目录', '在线播放', '支持 Range'],
+    points: ['适配坚果云、群晖、Alist 等 WebDAV', '大文件分段读取，拖动进度条更快', '凭据只保存在本机并加密存储'],
+    glyph: 'W'
+  },
+  openlist: {
+    name: 'OpenList / AList',
+    en: 'OPENLIST / ALIST',
+    desc: '先在 OpenList 后台挂载网盘，这里登录后直接浏览并播放里面的视频。',
+    feats: ['聚合网盘', 'WebDAV', '在线播放'],
+    points: ['支持阿里云盘、百度网盘、115、夸克等挂载', '填后台地址和账号密码即可接入', '播放统一走本机代理，不暴露账号'],
+    glyph: 'O'
+  },
+  emby: {
+    name: 'Emby',
+    en: 'EMBY MEDIA SERVER',
+    desc: '连接 Emby 媒体库，按目录浏览电影和剧集并在线播放。',
+    feats: ['媒体库', '目录浏览', '在线播放'],
+    points: ['支持用户名密码或 API Key 登录', '按 Emby 的目录结构展示文件夹和视频', '自动携带认证头播放，支持进度拖动'],
+    glyph: 'E'
+  },
+  jellyfin: {
+    name: 'Jellyfin',
+    en: 'JELLYFIN',
+    desc: '连接自建 Jellyfin 媒体库，直接播放其中的视频。',
+    feats: ['开源媒体库', '在线播放', 'API 直连'],
+    points: ['支持用户名密码或 API Key 登录', '读取 Jellyfin 的媒体库目录', '通过本机代理播放，支持 Range'],
+    glyph: 'J'
+  },
+  plex: {
+    name: 'Plex',
+    en: 'PLEX MEDIA SERVER',
+    desc: '填 Plex 地址和 Token，浏览媒体库并在线播放。',
+    feats: ['媒体库', 'Token 认证', '在线播放'],
+    points: ['支持 Plex Token 认证', '按媒体库展示电影与剧集', '视频经本机代理播放，支持进度拖动'],
+    glyph: 'P'
+  }
+}
+
+interface Crumb {
+  id: string
+  name: string
+}
+
+interface RouteState {
+  sourceId: string
+  folderId: string
+  stack: Crumb[]
+}
+
+function parseRoute(search: string): RouteState {
+  const p = new URLSearchParams(search)
+  const sourceId = p.get('s')?.trim() ?? ''
+  const folderId = p.get('f')?.trim() ?? ''
+  let stack: Crumb[] = []
+  const raw = p.get('p')
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (Array.isArray(parsed)) {
+        stack = parsed
+          .filter((x): x is Crumb => !!x && typeof x === 'object' && typeof (x as Crumb).id === 'string')
+          .map((x) => ({ id: x.id, name: String(x.name ?? '文件夹') }))
+      }
+    } catch {
+      stack = []
+    }
+  }
+  return { sourceId, folderId, stack }
+}
+
+function nasHref(sourceId: string, folderId = '', stack: Crumb[] = []): string {
+  const p = new URLSearchParams()
+  p.set('s', sourceId)
+  if (folderId) p.set('f', folderId)
+  if (stack.length) p.set('p', JSON.stringify(stack))
+  return `/nas?${p.toString()}`
+}
+
+function sourceAddress(s: NasSource): string {
+  if (s.kind === 'smb') {
+    const host = s.host?.replace(/^[\\/]+|[\\/]+$/g, '') ?? ''
+    const share = s.share?.replace(/^[\\/]+|[\\/]+$/g, '') ?? ''
+    const sub = s.path?.replace(/^[\\/]+|[\\/]+$/g, '') ?? ''
+    const base = host ? `\\\\${host}${share ? `\\${share}` : ''}` : ''
+    return sub ? `${base}${base ? '\\' : ''}${sub}` : base
+  }
+  return s.url ?? ''
+}
+
+function fmtBytes(n?: number): string {
+  if (!n || !Number.isFinite(n)) return '—'
+  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(2)} TB`
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`
+  return `${Math.round(n)} B`
+}
+
+function fmtDate(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return '—'
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return '—'
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`
 }
 
 function formError(e: unknown, fallback: string): string {
@@ -36,13 +152,6 @@ function splitHostInput(raw: string): { host: string; share?: string } {
     return { host: m[1]!.trim(), share: share || undefined }
   }
   return { host: v }
-}
-
-function sizeText(n?: number): string {
-  if (!n) return ''
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
-  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`
-  return `${Math.max(1, Math.round(n / 1024))} KB`
 }
 
 interface FormState {
@@ -69,15 +178,42 @@ const EMPTY_FORM: FormState = {
   password: ''
 }
 
+function KindMark({ kind, size = 44 }: { kind: NasKind | 'add'; size?: number }): JSX.Element {
+  if (kind === 'add') {
+    return (
+      <span className="pan-brand-mark nas-brand-mark is-add" style={{ width: size, height: size }}>
+        <Icon name="plus" size={Math.round(size * 0.46)} />
+      </span>
+    )
+  }
+  const meta = KIND_META[kind]
+  return (
+    <span className={`pan-brand-mark nas-brand-mark is-${kind}`} style={{ width: size, height: size }}>
+      {kind === 'smb' ? (
+        <Icon name="nas" size={Math.round(size * 0.48)} />
+      ) : (
+        <span className="nas-brand-glyph" style={{ fontSize: Math.max(11, Math.round(size * 0.38)) }}>
+          {meta.glyph}
+        </span>
+      )}
+    </span>
+  )
+}
+
 export function Nas(): JSX.Element {
+  const location = useLocation()
+  const navigate = useNavigate()
   const libraryMode = useLibraryModeControl()
+  const route = useMemo(() => parseRoute(location.search), [location.search])
+
   const [sources, setSources] = useState<NasSource[]>([])
-  const [current, setCurrent] = useState<string>('')
-  const [stack, setStack] = useState<{ id: string; title: string }[]>([])
+  const [initBusy, setInitBusy] = useState(true)
   const [entries, setEntries] = useState<NasEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const browseSeq = useRef(0)
+  const loadedKey = useRef('')
+
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [formBusy, setFormBusy] = useState<'' | 'test' | 'save'>('')
@@ -94,66 +230,138 @@ export function Nas(): JSX.Element {
   const checkSeq = useRef(0)
   const [playing, setPlaying] = useState<{ url: string; name: string } | null>(null)
 
-  const loadSources = useCallback(async () => {
+  const loadSources = useCallback(async (): Promise<NasSource[]> => {
     try {
       const list = await window.api.nas.list()
-      setSources(list)
-      return list
+      const arr = Array.isArray(list) ? list : []
+      setSources(arr)
+      return arr
     } catch {
+      setSources([])
       return []
+    } finally {
+      setInitBusy(false)
     }
   }, [])
 
   useEffect(() => {
+    document.title = 'NAS 片库 · MovieSMX'
     void loadSources()
-  }, [loadSources])
-
-  const browse = useCallback(async (sourceId: string, folderId: string) => {
-    const seq = ++browseSeq.current
-    setBusy(true)
-    setErr('')
-    try {
-      const r = await window.api.nas.browse(sourceId, folderId)
-      if (seq !== browseSeq.current) return r
-      if (r.ok) {
-        setEntries(r.entries)
-        setCurrent(sourceId)
-      } else {
-        setEntries([])
-        setErr(r.error ?? '读取失败')
-      }
-      void loadSources()
-      return r
-    } catch (e) {
-      // NAS 慢或断开时别让页面一直转圈，也不要把旧请求的结果写回来
-      if (seq === browseSeq.current) {
-        setEntries([])
-        setErr((e as Error)?.message || '读取失败')
-      }
-      return { ok: false, entries: [], error: (e as Error)?.message || '读取失败' }
-    } finally {
-      if (seq === browseSeq.current) setBusy(false)
+    const onFocus = (): void => void loadSources()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      document.title = 'MovieSMX'
+      window.removeEventListener('focus', onFocus)
+      browseSeq.current += 1
+      checkSeq.current += 1
     }
   }, [loadSources])
 
-  async function openSource(s: NasSource): Promise<void> {
-    setCurrent(s.id)
-    setStack([])
-    await browse(s.id, '')
+  const activeSource = useMemo(
+    () => (route.sourceId ? sources.find((s) => s.id === route.sourceId) ?? null : null),
+    [route.sourceId, sources]
+  )
+
+  const browse = useCallback(
+    async (sourceId: string, folderId: string): Promise<void> => {
+      const seq = ++browseSeq.current
+      setBusy(true)
+      setErr('')
+      try {
+        const r = await window.api.nas.browse(sourceId, folderId)
+        if (seq !== browseSeq.current) return
+        if (r.ok) {
+          setEntries(Array.isArray(r.entries) ? r.entries : [])
+        } else {
+          setEntries([])
+          setErr(r.error ?? '读取失败')
+        }
+        void loadSources()
+      } catch (e) {
+        if (seq !== browseSeq.current) return
+        setEntries([])
+        setErr(formError(e, '读取失败'))
+      } finally {
+        if (seq === browseSeq.current) setBusy(false)
+      }
+    },
+    [loadSources]
+  )
+
+  // 地址栏变了（进入片库、切换目录、前进后退）就按 URL 重新拉目录，行为跟网盘页一致。
+  // 外部跳转（如点侧栏「NAS 片库」）时顺手关掉编辑/添加表单，避免表单盖住目标页面。
+  useEffect(() => {
+    checkSeq.current++
+    setFormOpen(false)
+    setHostState({ status: 'idle' })
+    setSharesBusy(false)
+  }, [location.key])
+
+  useEffect(() => {
+    if (initBusy) return
+    if (!route.sourceId) {
+      browseSeq.current += 1
+      loadedKey.current = ''
+      setEntries([])
+      setErr('')
+      setBusy(false)
+      return
+    }
+    if (formOpen) return
+    if (!activeSource) {
+      browseSeq.current += 1
+      loadedKey.current = ''
+      setEntries([])
+      setErr('这个 NAS 连接不存在或已被删除')
+      setBusy(false)
+      return
+    }
+    const key = location.key || `${route.sourceId}:${route.folderId}`
+    if (loadedKey.current === key) return
+    loadedKey.current = key
+    void browse(route.sourceId, route.folderId)
+  }, [activeSource, browse, formOpen, initBusy, location.key, route.folderId, route.sourceId])
+
+  function openSource(s: NasSource): void {
+    setFormOpen(false)
+    loadedKey.current = ''
+    setEntries([])
+    setErr('')
+    navigate(nasHref(s.id))
   }
 
-  async function openFolder(e: NasEntry): Promise<void> {
-    setStack((prev) => [...prev, { id: e.id, title: e.name }])
-    await browse(current, e.id)
+  function openFolder(e: NasEntry): void {
+    if (!activeSource) return
+    const nextStack = [...route.stack, { id: e.id, name: e.name }]
+    navigate(nasHref(activeSource.id, e.id, nextStack))
   }
 
-  async function goUp(): Promise<void> {
-    if (!stack.length) return
-    const prev = stack[stack.length - 1]
-    const next = stack.slice(0, -1)
-    setStack(next)
-    await browse(current, next.length ? next[next.length - 1]!.id : '')
-    void prev
+  function goUp(): void {
+    if (!activeSource || !route.stack.length || busy) return
+    const nextStack = route.stack.slice(0, -1)
+    const target = nextStack.length ? nextStack[nextStack.length - 1]!.id : ''
+    navigate(nasHref(activeSource.id, target, nextStack))
+  }
+
+  function openCrumb(idx: number): void {
+    if (!activeSource || busy) return
+    if (idx < 0) {
+      navigate(nasHref(activeSource.id))
+      return
+    }
+    const nextStack = route.stack.slice(0, idx + 1)
+    navigate(nasHref(activeSource.id, nextStack[nextStack.length - 1]!.id, nextStack))
+  }
+
+  function leaveToHub(): void {
+    browseSeq.current += 1
+    loadedKey.current = ''
+    setEntries([])
+    setErr('')
+    setBusy(false)
+    setFormOpen(false)
+    setPlaying(null)
+    navigate('/nas')
   }
 
   function startAdd(): void {
@@ -189,8 +397,26 @@ export function Nas(): JSX.Element {
     setFormOpen(true)
   }
 
+  function closeForm(): void {
+    checkSeq.current++
+    setHostState({ status: 'idle' })
+    setSharesBusy(false)
+    setFormNote('')
+    setFormOpen(false)
+  }
+
   function patchForm(patch: Partial<FormState>): void {
     setForm((prev) => ({ ...prev, ...patch }))
+  }
+
+  function changeKind(kind: NasKind): void {
+    if (form.kind === kind) return
+    checkSeq.current++
+    patchForm({ kind })
+    setShares([])
+    setSharesNote('')
+    setSharesBusy(false)
+    setHostState({ status: 'idle' })
   }
 
   const applyHostCheck = useCallback(async (host: string, seq: number): Promise<void> => {
@@ -321,8 +547,7 @@ export function Nas(): JSX.Element {
         const list = await loadSources()
         const target = list.find((s) => !beforeIds.has(s.id)) ?? list.find((s) => s.id === form.id)
         setFormOpen(false)
-        // 首次添加或编辑后直接打开，不用再点一次左侧列表
-        if (target) void openSource(target)
+        if (target) openSource(target)
       } else {
         setFormNote(r.error ?? '连接失败')
       }
@@ -345,7 +570,7 @@ export function Nas(): JSX.Element {
       const s = await window.api.nas.save(toInput())
       await loadSources()
       setFormOpen(false)
-      void openSource(s)
+      openSource(s)
     } catch (e) {
       setFormNote(formError(e, '保存失败'))
     } finally {
@@ -353,8 +578,18 @@ export function Nas(): JSX.Element {
     }
   }
 
-  const source = sources.find((s) => s.id === current)
-  const title = stack.length ? stack[stack.length - 1]!.title : source?.name ?? ''
+  async function removeSource(s: NasSource): Promise<void> {
+    if (!window.confirm(`删除 NAS 连接「${s.name}」？`)) return
+    try {
+      const list = await window.api.nas.remove(s.id)
+      setSources(Array.isArray(list) ? list : [])
+      if (route.sourceId === s.id) leaveToHub()
+    } catch (e) {
+      setErr(formError(e, '删除连接失败'))
+    }
+  }
+
+  const meta = KIND_META[form.kind]
   const smbHost = splitHostInput(form.host).host.trim()
   const hostStatus =
     hostState.status === 'idle'
@@ -370,148 +605,160 @@ export function Nas(): JSX.Element {
   const urlInvalid = form.kind !== 'smb' && !form.url.trim()
   const usernameInvalid = form.kind === 'openlist' && !form.username.trim()
   const secretNeeded =
-    (form.kind === 'plex' || form.kind === 'emby' || form.kind === 'jellyfin' || form.kind === 'openlist') && !form.hasSecret
+    (form.kind === 'plex' || form.kind === 'emby' || form.kind === 'jellyfin' || form.kind === 'openlist') &&
+    !form.hasSecret
   const secretInvalid = secretNeeded && !form.password.trim()
 
+  const folderCount = entries.filter((e) => e.type === 'folder').length
+  const videoCount = entries.length - folderCount
+  const activeMeta = activeSource ? KIND_META[activeSource.kind] : null
+
+  const pageTitle = formOpen
+    ? form.id
+      ? '编辑 NAS 连接'
+      : '添加 NAS 连接'
+    : activeSource
+      ? activeSource.name
+      : 'NAS 片库'
+  const pageSub = formOpen
+    ? '填写连接信息，测试通过后即可浏览播放'
+    : activeSource && activeMeta
+      ? `${activeMeta.name} · ${sourceAddress(activeSource) || '已保存连接'}`
+      : '接入 SMB / WebDAV / OpenList / Emby / Jellyfin / Plex，连接后直接浏览并播放'
+
   return (
-    <div className="page page-cat nas-page">
-      <CatBarPortal>
-        <div>
-          <h1 className="page-title">NAS 片库</h1>
-          <p className="page-sub">接入 SMB / WebDAV / Emby / Jellyfin / Plex；也可以用 OpenList 登录阿里云盘、百度网盘、115、夸克等网盘后直接播</p>
+    <div className="page page-cat pan-page nas-page">
+      <CatBarPortal className="pan-catbar">
+        <div className="pan-head-title">
+          <h1 className="page-title">{pageTitle}</h1>
+          <p className="page-sub">{pageSub}</p>
         </div>
+        {activeSource && !formOpen ? (
+          <>
+            <div className="pan-head-account" title={`${KIND_LABEL[activeSource.kind]} · 已保存连接`}>
+              <span className="pan-account-user">{KIND_LABEL[activeSource.kind]}</span>
+            </div>
+            <div className="pan-head-quota">
+              <div className="pan-account-stats">
+                <span className="pan-stat">
+                  <b>{folderCount}</b>
+                  <em>文件夹</em>
+                </span>
+                <span className="pan-stat">
+                  <b>{videoCount}</b>
+                  <em>视频</em>
+                </span>
+              </div>
+            </div>
+          </>
+        ) : null}
         <div className="head-actions">
-          <button
-            type="button"
-            className={`btn${libraryMode.on ? ' nas-mode-on' : ''}`}
-            title={
-              libraryMode.on
-                ? '退出空壳模式，恢复在线找片'
-                : '开启空壳模式：首页只显示本地视频和 NAS 片库'
-            }
-            onClick={() => {
-              if (libraryMode.on) void libraryMode.exitLibraryMode()
-              else libraryMode.setStage(1)
-            }}
-          >
-            <Icon name={libraryMode.on ? 'home' : 'layers'} size={14} />{' '}
-            {libraryMode.on ? '退出空壳模式' : '空壳模式'}
-          </button>
-          <button type="button" className="btn btn-primary" onClick={startAdd}>
-            <Icon name="plus" size={14} /> 添加连接
-          </button>
+          {formOpen ? (
+            <button type="button" className="btn" onClick={closeForm}>
+              <Icon name="close" size={14} /> 取消
+            </button>
+          ) : activeSource ? (
+            <>
+              <button type="button" className="btn" onClick={leaveToHub}>
+                <Icon name="layers" size={14} /> 切换片库
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void browse(activeSource.id, route.folderId)}
+              >
+                {busy ? <span className="spin" /> : <Icon name="refresh" size={14} />} 刷新目录
+              </button>
+              <button type="button" className="btn" onClick={() => startEdit(activeSource)}>
+                <Icon name="edit" size={14} /> 编辑连接
+              </button>
+              <button type="button" className="btn" onClick={() => void removeSource(activeSource)}>
+                <Icon name="trash" size={14} /> 删除连接
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`btn${libraryMode.on ? ' nas-mode-on' : ''}`}
+                title={
+                  libraryMode.on
+                    ? '退出空壳模式，恢复在线找片'
+                    : '开启空壳模式：首页只显示本地视频和 NAS 片库'
+                }
+                onClick={() => {
+                  if (libraryMode.on) void libraryMode.exitLibraryMode()
+                  else libraryMode.setStage(1)
+                }}
+              >
+                <Icon name={libraryMode.on ? 'home' : 'layers'} size={14} />{' '}
+                {libraryMode.on ? '退出空壳模式' : '空壳模式'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={startAdd}>
+                <Icon name="plus" size={14} /> 添加连接
+              </button>
+            </>
+          )}
         </div>
       </CatBarPortal>
 
-      <div className={`nas-layout${sources.length ? '' : ' is-empty'}`}>
-        {sources.length ? (
-          <aside className="nas-side">
-            {sources.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                className={`nas-source${s.id === current ? ' active' : ''}`}
-                onClick={() => {
-                  if (formOpen) startEdit(s)
-                  else void openSource(s)
-                }}
-              >
-                <span className={`nas-dot${s.connected ? ' on' : ''}`} />
-                <span className="nas-source-main">
-                  <span className="nas-source-name">{s.name}</span>
-                  <span className="nas-source-sub">
-                    {KIND_LABEL[s.kind]} · {s.host ? `${s.host}\\${s.share ?? ''}` : s.url}
-                  </span>
+      {formOpen ? (
+        <div className="pan-login-wrap nas-form-wrap">
+          <div className="pan-login-card nas-form-card">
+            <div className="pan-login-side">
+              <span className="pan-login-brand">
+                <span className="pan-login-logo">
+                  <KindMark kind={form.kind} size={46} />
                 </span>
-                <span
-                  className="nas-source-edit"
-                  role="button"
-                  tabIndex={0}
-                  title="编辑"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    startEdit(s)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.stopPropagation()
-                      startEdit(s)
-                    }
-                  }}
-                >
-                  <Icon name="edit" size={13} />
+                <span>
+                  <b>{form.id ? '编辑连接' : '添加连接'}</b>
+                  <em>{meta.en}</em>
                 </span>
-                <span
-                  className="nas-source-edit danger"
-                  role="button"
-                  tabIndex={0}
-                  title="删除连接"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (window.confirm(`删除 NAS 连接「${s.name}」？`)) {
-                      void window.api.nas.remove(s.id).then((list) => {
-                        setSources(list)
-                        if (current === s.id) {
-                          setCurrent('')
-                          setEntries([])
-                          setStack([])
-                        }
-                      })
-                    }
-                  }}
-                >
-                  <Icon name="trash" size={13} />
-                </span>
-              </button>
-            ))}
-          </aside>
-        ) : null}
+              </span>
+              <h2>{meta.name}</h2>
+              <p className="pan-login-lead">{meta.desc}</p>
+              <ul className="pan-login-points">
+                {meta.points.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </div>
 
-        <section className="nas-main">
-          {formOpen ? (
-            <div className="panel nas-form">
-              <div className="section-head">
-                <h3 className="section-title">{form.id ? '编辑连接' : '添加片库 / 网盘连接'}</h3>
-                <button type="button" className="btn btn-sm" onClick={() => {
-                  checkSeq.current++
-                  setHostState({ status: 'idle' })
-                  setSharesBusy(false)
-                  setFormOpen(false)
-                }}>
-                  <Icon name="close" size={13} /> 取消
-                </button>
-              </div>
-              <div className="form-row">
-                <label className="field">
-                  <span className="field-label">类型</span>
-                  <select
-                    value={form.kind}
-                    onChange={(e) => {
-                      checkSeq.current++
-                      patchForm({ kind: e.target.value as NasKind })
-                      setShares([])
-                      setSharesNote('')
-                      setSharesBusy(false)
-                      setHostState({ status: 'idle' })
-                    }}
+            <div className="nas-form-fields">
+              <div className="nas-kind-picks" role="tablist" aria-label="接入方式">
+                {KINDS.map((k) => (
+                  <button
+                    type="button"
+                    key={k}
+                    role="tab"
+                    aria-selected={form.kind === k}
+                    className={`nas-kind-pick${form.kind === k ? ' on' : ''}`}
+                    onClick={() => changeKind(k)}
                   >
-                    {KINDS.map((k) => (
-                      <option key={k.v} value={k.v}>
-                        {k.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <KindMark kind={k} size={22} />
+                    <span>{KIND_LABEL[k]}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="form-row">
                 <label className="field grow">
                   <span className="field-label">显示名称（可选）</span>
-                  <input autoComplete="off" spellCheck={false} value={form.name} placeholder="例如 家里 NAS" onChange={(e) => patchForm({ name: e.target.value })} />
+                  <input
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={form.name}
+                    placeholder="例如 家里 NAS"
+                    onChange={(e) => patchForm({ name: e.target.value })}
+                  />
                 </label>
               </div>
 
               {form.kind === 'smb' ? (
                 <>
                   <div className="form-row nas-smb-row">
-                    <label className={`field field-required${hostInvalid ? ' is-invalid' : ''}`}>
+                    <label className={`field field-required${hostInvalid ? ' is-invalid' : ''}`} style={{ flex: '1 1 200px' }}>
                       <span className="field-label">
                         主机 <span className="req-tag">必填</span>
                       </span>
@@ -553,7 +800,7 @@ export function Nas(): JSX.Element {
                         <span className="field-hint">正在检测连接…</span>
                       ) : null}
                     </label>
-                    <div className={`field nas-share-field field-required${shareInvalid ? ' is-invalid' : ''}`}>
+                    <div className={`field nas-share-field field-required${shareInvalid ? ' is-invalid' : ''}`} style={{ flex: '1 1 240px' }}>
                       <span className="field-label">
                         共享文件夹 <span className="req-tag">必填</span>
                       </span>
@@ -591,9 +838,17 @@ export function Nas(): JSX.Element {
                       ) : null}
                       {sharesNote ? <span className="field-hint">{sharesNote}</span> : null}
                     </div>
+                  </div>
+                  <div className="form-row">
                     <label className="field grow">
                       <span className="field-label">子目录（可选）</span>
-                      <input autoComplete="off" spellCheck={false} value={form.path} placeholder="电影/4K" onChange={(e) => patchForm({ path: e.target.value })} />
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={form.path}
+                        placeholder="电影/4K"
+                        onChange={(e) => patchForm({ path: e.target.value })}
+                      />
                     </label>
                   </div>
                 </>
@@ -642,7 +897,7 @@ export function Nas(): JSX.Element {
 
               <div className="form-row">
                 {form.kind !== 'plex' ? (
-                  <label className={`field${usernameInvalid ? ' is-invalid field-required' : ''}`}>
+                  <label className={`field${usernameInvalid ? ' is-invalid field-required' : ''}`} style={{ flex: '0 1 190px' }}>
                     <span className="field-label">
                       {form.kind === 'openlist'
                         ? 'OpenList 用户名'
@@ -698,75 +953,206 @@ export function Nas(): JSX.Element {
                 </button>
               </div>
             </div>
-          ) : null}
+          </div>
+        </div>
+      ) : !route.sourceId ? (
+        <div className="pan-hub-page">
+          <div className="pan-hub-bar">
+            <div className="pan-hub-summary">
+              <span>已接入</span>
+              <b>{sources.length}</b>
+              <span>个片库</span>
+            </div>
+          </div>
 
-          {current ? (
-            <>
-              <div className="nas-bar">
-                <button type="button" className="btn btn-sm" disabled={!stack.length || busy} onClick={() => void goUp()}>
-                  <Icon name="chevron-left" size={13} /> 上一级
-                </button>
-                <span className="nas-crumb" title={title}>
-                  {title}
-                </span>
+          <div className="pan-hub">
+            {sources.map((s) => {
+              const meta = KIND_META[s.kind]
+              return (
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() => void browse(current, stack.length ? stack[stack.length - 1]!.id : '')}
+                  key={s.id}
+                  className={`pan-hub-card is-nas is-nas-${s.kind}`}
+                  onClick={() => openSource(s)}
+                  title={sourceAddress(s) || s.name}
                 >
-                  {busy ? <span className="spin" /> : <Icon name="refresh" size={13} />} 刷新
+                  <span className="pan-hub-glow" aria-hidden />
+                  <span className="pan-hub-top">
+                    <span className="pan-hub-logo">
+                      <KindMark kind={s.kind} size={54} />
+                    </span>
+                    <span className={`pan-hub-state${s.connected ? ' is-on' : ''}`}>
+                      {initBusy ? '读取连接…' : s.connected ? '已连接' : s.lastError ? '待检查' : '待连接'}
+                    </span>
+                  </span>
+                  <span className="pan-hub-name">{s.name}</span>
+                  <span className="pan-hub-desc">
+                    {meta.name}
+                    {sourceAddress(s) ? ` · ${sourceAddress(s)}` : ''}
+                    {s.lastError ? `（${s.lastError}）` : ''}
+                  </span>
+                  <span className="pan-hub-feats">
+                    {meta.feats.map((f) => (
+                      <span key={f}>{f}</span>
+                    ))}
+                  </span>
+                  <span className="pan-hub-enter">
+                    进入片库 <Icon name="chevron-right" size={15} />
+                  </span>
                 </button>
-              </div>
-              {err ? <div className="nas-err">{err}</div> : null}
-              {busy && !entries.length ? (
-                <div className="empty">
-                  <span className="spin" />
-                  <p>正在读取目录…</p>
-                </div>
-              ) : entries.length ? (
-                <div className="nas-entries">
-                  {entries.map((e) => (
+              )
+            })}
+
+            <button type="button" className="pan-hub-card nas-add-card" onClick={startAdd}>
+              <span className="pan-hub-glow" aria-hidden />
+              <span className="pan-hub-top">
+                <span className="pan-hub-logo">
+                  <KindMark kind="add" size={54} />
+                </span>
+                <span className="pan-hub-state">支持 6 种协议</span>
+              </span>
+              <span className="pan-hub-name">添加 NAS / 片库连接</span>
+              <span className="pan-hub-desc">
+                接入 SMB、WebDAV、OpenList、Emby、Jellyfin、Plex，连接后会一直留在这里。
+              </span>
+              <span className="pan-hub-feats">
+                <span>SMB</span>
+                <span>WebDAV</span>
+                <span>Emby</span>
+                <span>Jellyfin</span>
+                <span>Plex</span>
+              </span>
+              <span className="pan-hub-enter">
+                <Icon name="plus" size={14} /> 新建连接
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : initBusy && !activeSource ? (
+        <div className="empty">
+          <span className="spin" />
+          <p>正在读取 NAS 连接…</p>
+        </div>
+      ) : !activeSource ? (
+        <div className="empty">
+          <Icon name="nas" size={26} />
+          <p>{err || '这个 NAS 连接不存在或已被删除'}</p>
+          <button type="button" className="btn btn-sm" onClick={leaveToHub}>
+            <Icon name="layers" size={13} /> 返回 NAS 片库
+          </button>
+        </div>
+      ) : (
+        <div className="pan-panel">
+          <div className="pan-bar">
+            <div className="pan-nav">
+              <button
+                type="button"
+                className="pan-icon-btn"
+                disabled={!route.stack.length || busy}
+                title="上一级"
+                aria-label="上一级"
+                onClick={goUp}
+              >
+                <Icon name="chevron-left" size={16} />
+              </button>
+              <div className="pan-crumbs">
+                <button
+                  type="button"
+                  className={`pan-crumb-btn${route.stack.length === 0 ? ' current' : ''}`}
+                  disabled={busy}
+                  onClick={() => openCrumb(-1)}
+                >
+                  全部文件
+                </button>
+                {route.stack.map((s, idx) => (
+                  <span className="pan-crumb-seg" key={`${s.id}-${idx}`}>
+                    <Icon name="chevron-right" size={12} />
                     <button
                       type="button"
-                      key={`${e.type}-${e.id}`}
-                      className={`nas-entry${e.type === 'folder' ? ' folder' : ' video'}`}
-                      onClick={() => {
-                        if (e.type === 'folder') void openFolder(e)
-                        else if (e.url) setPlaying({ url: e.url, name: e.name })
-                      }}
+                      className={`pan-crumb-btn${idx === route.stack.length - 1 ? ' current' : ''}`}
+                      title={s.name}
+                      disabled={busy}
+                      onClick={() => openCrumb(idx)}
                     >
-                      <span className="nas-entry-ic">
-                        <Icon name={e.type === 'folder' ? 'folder' : 'play-circle'} size={20} />
-                      </span>
-                      <span className="nas-entry-main">
-                        <span className="nas-entry-name" title={e.name}>
-                          {e.name}
-                        </span>
-                        <span className="nas-entry-sub">
-                          {e.type === 'folder' ? '文件夹' : sizeText(e.size)}
-                        </span>
-                      </span>
+                      {s.name}
                     </button>
-                  ))}
-                </div>
-              ) : !busy ? (
-                <div className="empty">
-                  <Icon name="folder" size={24} />
-                  <p>{err ? '这个目录没读出来' : '这个目录里没有能播的视频或子文件夹'}</p>
-                </div>
-              ) : null}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="pan-tools">
+              <button
+                type="button"
+                className="pan-icon-btn"
+                disabled={busy}
+                title="刷新目录"
+                aria-label="刷新目录"
+                onClick={() => void browse(activeSource.id, route.folderId)}
+              >
+                {busy ? <span className="spin" /> : <Icon name="refresh" size={15} />}
+              </button>
+            </div>
+          </div>
+
+          {err ? <div className="pan-err">{err}</div> : null}
+
+          {busy && !entries.length ? (
+            <div className="empty">
+              <span className="spin" />
+              <p>正在读取 NAS 目录…</p>
+            </div>
+          ) : entries.length ? (
+            <>
+              <div className="pan-list-head" aria-hidden="true">
+                <span />
+                <span>名称</span>
+                <span>类型</span>
+                <span>大小</span>
+                <span>修改时间</span>
+                <span />
+              </div>
+              <div className="pan-entries pan-list">
+                {entries.map((e) => (
+                  <button
+                    type="button"
+                    key={`${e.type}-${e.id}`}
+                    className={`pan-row ${e.type}`}
+                    title={e.name}
+                    onClick={() => {
+                      if (e.type === 'folder') openFolder(e)
+                      else if (e.url) setPlaying({ url: e.url, name: e.name })
+                    }}
+                  >
+                    <span className="pan-row-thumb">
+                      <span className="pan-row-fallback">
+                        <Icon
+                          name={e.type === 'folder' ? 'folder' : 'play-circle'}
+                          size={e.type === 'folder' ? 15 : 14}
+                        />
+                      </span>
+                    </span>
+                    <span className="pan-row-name">{e.name}</span>
+                    <span className="pan-row-type">{e.type === 'folder' ? '文件夹' : '视频'}</span>
+                    <span className="pan-row-size">{e.type === 'folder' ? '—' : fmtBytes(e.size)}</span>
+                    <span className="pan-row-date">{fmtDate(e.mtime)}</span>
+                    <span className="pan-row-go">
+                      <Icon name={e.type === 'folder' ? 'chevron-right' : 'play'} size={13} />
+                    </span>
+                  </button>
+                ))}
+              </div>
             </>
-          ) : !formOpen ? (
-            <div className="empty nas-welcome">
-              <Icon name="layers" size={28} />
-              <p>{sources.length ? '先在左边选一个 NAS / 网盘连接，或者点右上角添加新的连接。' : '还没有片库连接，点右上角「添加连接」把 NAS 或网盘接进来。'}</p>
+          ) : !busy ? (
+            <div className="empty">
+              <Icon name="folder" size={24} />
+              <p>{err ? '这个目录没读出来' : '这个目录里没有能播的视频或子文件夹'}</p>
             </div>
           ) : null}
-        </section>
-      </div>
+        </div>
+      )}
 
       {playing ? <NasPlayer url={playing.url} name={playing.name} onClose={() => setPlaying(null)} /> : null}
+
       <LibraryModeDialogs
         stage={libraryMode.stage}
         busy={libraryMode.busy}
@@ -780,60 +1166,13 @@ export function Nas(): JSX.Element {
 }
 
 export function NasPlayer({ url, name, onClose }: { url: string; name: string; onClose: () => void }): JSX.Element {
-  const stageRef = useRef<HTMLDivElement>(null)
-  const [tip, setTip] = useState('')
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    setTip('')
-    Artplayer.CONTEXTMENU = false
-    const art = new Artplayer({
-      container: el,
-      url,
-      autoplay: true,
-      volume: 0.8,
-      pip: false,
-      fullscreen: true,
-      fullscreenWeb: false,
-      setting: true,
-      hotkey: true,
-      playbackRate: true,
-      miniProgressBar: true,
-      theme: '#3b82f6',
-      lang: 'zh-CN',
-      type: 'auto'
-    })
-    art.on('error', () => setTip('这个视频播放失败：可能是编码不支持或 NAS 连接已断开'))
-    return () => {
-      try {
-        art.destroy(false)
-      } catch {
-        /* ignore */
-      }
-    }
-  }, [url])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   return (
-    <div className="nas-player-overlay">
-      <div className="nas-player-top">
-        <button type="button" className="btn btn-sm" onClick={onClose}>
-          <Icon name="chevron-left" size={13} /> 返回片库
-        </button>
-        <span className="nas-player-title" title={name}>
-          {name}
-        </span>
-      </div>
-      <div className="nas-player-stage" ref={stageRef} />
-      {tip ? <div className="nas-player-tip">{tip}</div> : null}
-    </div>
+    <PanPlayer
+      url={url}
+      name={name}
+      onClose={onClose}
+      backLabel="返回 NAS"
+      errorHint="这个视频播放失败：可能是 NAS 连接断开或编码不支持，返回重试即可"
+    />
   )
 }

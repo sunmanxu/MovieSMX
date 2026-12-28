@@ -25,6 +25,7 @@ files:
   # 这两坨已经用 extraResources 单独带走了，别在 asar 里再存一份
   - '!build/danmu/**'
   - '!build/ipcovers/**'
+  - '!build/spider-runtime/**'
 
 asar: true
 
@@ -54,6 +55,9 @@ extraResources:
   # JS / CatPaw 片源运行时宿主：独立子进程里跑脚本和猫源服务包
   - from: build/runtime-host.cjs
     to: runtime-host.cjs
+  # TVBox Java Spider 运行时：apiserver.jar + dex2jar，用于 csp_ 类爬虫源
+  - from: build/spider-runtime
+    to: spider-runtime
 
 win:
   icon: build/icon.ico

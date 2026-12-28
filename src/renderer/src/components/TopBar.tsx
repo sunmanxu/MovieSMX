@@ -98,13 +98,6 @@ export function TopBar(): JSX.Element {
   const info = useStore((s) => s.info)
   const libraryMode = useStore((s) => s.settings.libraryMode === true)
   const [wd, setWd] = useState('')
-  const [nasSearch, setNasSearch] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('moviesmx.searchNas') === '1'
-    } catch {
-      return false
-    }
-  })
   const [updOpen, setUpdOpen] = useState(false)
   const [aiReady, setAiReady] = useState(false)
   /** idle 还没查 / checking 查着 / new 有新版本 / latest 已经最新 / fail 查不到 */
@@ -250,7 +243,6 @@ export function TopBar(): JSX.Element {
     if (location.pathname === '/search') {
       const p = new URLSearchParams(location.search)
       setWd(p.get('wd') ?? '')
-      setNasSearch(p.get('nas') === '1')
     } else if (location.pathname === '/' || location.pathname === '/library') {
       setWd(new URLSearchParams(location.search).get('q') ?? '')
     }
@@ -373,7 +365,7 @@ export function TopBar(): JSX.Element {
       navigate(`/library?q=${encodeURIComponent(kw)}`)
       return
     }
-    navigate(`/search?wd=${encodeURIComponent(kw)}${nasSearch ? '&nas=1' : ''}`)
+    navigate(`/search?wd=${encodeURIComponent(kw)}`)
   }
 
   function submit(): void {
@@ -383,15 +375,6 @@ export function TopBar(): JSX.Element {
   function pickSuggestion(name: string): void {
     setWd(name)
     goSearch(name)
-  }
-
-  function toggleNasSearch(checked: boolean): void {
-    setNasSearch(checked)
-    try {
-      localStorage.setItem('moviesmx.searchNas', checked ? '1' : '0')
-    } catch {
-      /* 存不了就只在本次会话生效 */
-    }
   }
 
   /** 顶栏 AI 搜索：搜索框有字就把关键词带到 AI 找片页，空着点直接进 */
@@ -481,7 +464,7 @@ export function TopBar(): JSX.Element {
           <input
             ref={inputRef}
             value={wd}
-            placeholder={libraryMode ? '搜本地视频 / NAS 片库' : '搜片名'}
+            placeholder={libraryMode ? '搜本地视频' : '搜片名'}
             onChange={(e) => setWd(e.target.value)}
             onFocus={() => setFocused(true)}
             onContextMenu={openSearchCtx}
@@ -565,36 +548,6 @@ export function TopBar(): JSX.Element {
             <span className="search-ai-text">AI 搜索</span>
           </button>
         ) : null}
-        {libraryMode ? (
-          <button
-            type="button"
-            className="search-nas is-on"
-            title="打开 NAS 片库"
-            onClick={() => navigate('/nas')}
-          >
-            <span className="search-nas-ic" aria-hidden="true">
-              <Icon name="nas" size={15} strokeWidth={1.8} />
-            </span>
-            <span className="search-nas-text">NAS 片库</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`search-nas${nasSearch ? ' is-on' : ''}`}
-            title={
-              nasSearch
-                ? '已开启：搜索时同时搜索 NAS 片库里的视频'
-                : '点击开启：搜索时同时搜索 NAS 片库里的视频'
-            }
-            aria-pressed={nasSearch}
-            onClick={() => toggleNasSearch(!nasSearch)}
-          >
-            <span className="search-nas-ic" aria-hidden="true">
-              <Icon name="nas" size={15} strokeWidth={1.8} />
-            </span>
-            <span className="search-nas-text">NAS 片库</span>
-          </button>
-        )}
       </div>
       {ctxPos
         ? createPortal(
@@ -646,7 +599,7 @@ export function TopBar(): JSX.Element {
             ? '有更新版本'
             : upd === 'checking'
               ? '检查中…'
-              : `v${info?.version ?? '0.1.0'}`}
+              : `v${info?.version ?? '0.1.0'}${info?.channel === 'stable' ? ' 稳定版' : ''}`}
         </button>
         {tip ? <span className="ver-tip">{tip}</span> : null}
       </div>

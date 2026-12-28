@@ -31,6 +31,8 @@ export interface DoubanMarkCard {
 export interface DoubanMarkExtra {
   label: string
   danger?: boolean
+  /** 置顶到菜单最上面（标题下方第一行） */
+  pinTop?: boolean
   onClick: () => void
 }
 
@@ -306,6 +308,8 @@ export function DoubanMarkProvider({ children }: { children: ReactNode }): JSX.E
   const api = useMemo<Api>(() => ({ openMenu }), [openMenu])
 
   const width = 214
+  const pinnedExtras = menu ? menu.extras.filter((ex) => ex.pinTop) : []
+  const bottomExtras = menu ? menu.extras.filter((ex) => !ex.pinTop) : []
   const extraH = menu && menu.extras.length ? menu.extras.length * 34 + 11 : 0
   const bodyH = !menu
     ? 0
@@ -340,6 +344,24 @@ export function DoubanMarkProvider({ children }: { children: ReactNode }): JSX.E
           <div className="dcm-title" title={menu.card.name}>
             {menu.card.name}
           </div>
+          {pinnedExtras.length ? (
+            <div className="dcm-extras dcm-extras-top">
+              {pinnedExtras.map((ex) => (
+                <button
+                  key={ex.label}
+                  type="button"
+                  className={`ctx-item${ex.danger ? ' danger' : ''}`}
+                  disabled={menu.douban.saving || menu.bangumi.saving}
+                  onClick={() => {
+                    setMenu(null)
+                    ex.onClick()
+                  }}
+                >
+                  {ex.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="dcm-tabs" role="tablist" aria-label="标记来源">
             <button
               type="button"
@@ -448,9 +470,9 @@ export function DoubanMarkProvider({ children }: { children: ReactNode }): JSX.E
             </>
           )}
 
-          {menu.extras.length ? (
+          {bottomExtras.length ? (
             <div className="dcm-extras">
-              {menu.extras.map((ex) => (
+              {bottomExtras.map((ex) => (
                 <button
                   key={ex.label}
                   type="button"

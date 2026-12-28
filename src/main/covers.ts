@@ -1,7 +1,9 @@
 import { app, nativeImage, net, protocol, session } from 'electron'
+import type { Session } from 'electron'
 import { createHash } from 'node:crypto'
 import * as http from 'node:http'
 import * as https from 'node:https'
+import { connect } from 'node:net'
 import {
   existsSync,
   mkdirSync,
@@ -373,7 +375,9 @@ type StreamOpen =
     }
   | { ok: false; hard: boolean }
 
-/** 当前系统代理是否会接管这个地址；DIRECT 时继续走 Node 18 并发快路径 */
+/**
+ * 当前系统代理是否会接管这个地址；DIRECT 时继续走 Node 18 并发快路径
+ */
 async function usesSystemProxy(remote: string): Promise<boolean> {
   try {
     const rule = await session.defaultSession.resolveProxy(remote)
@@ -384,11 +388,86 @@ async function usesSystemProxy(remote: string): Promise<boolean> {
   }
 }
 
+/** 本地代理（Clash 等）端口探测；只在系统代理关闭、但直连图床失败时兜底 */
+const LOCAL_PROXY_PORTS = [7890, 7897, 10809, 1080]
+const COVER_PROXY_TTL = 60_000
+let coverProxySession: Session | null = null
+let coverProxyRule = ''
+let coverProxyCache: { rule: string; exp: number } | null = null
+let coverProxyProbe: Promise<string> | null = null
+
+function canConnectTcp(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = connect({ host: '127.0.0.1', port })
+    let done = false
+    const finish = (ok: boolean): void => {
+      if (done) return
+      done = true
+      try {
+        sock.destroy()
+      } catch {
+        /* ignore */
+      }
+      resolve(ok)
+    }
+    sock.setTimeout(350, () => finish(false))
+    sock.once('connect', () => finish(true))
+    sock.once('error', () => finish(false))
+  })
+}
+
+async function findLocalProxy(): Promise<string> {
+  const fromEnv = process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY || ''
+  const envPort = /^(?:https?|socks5?):\/\/(?:[^@/]+@)?(?:localhost|127\.0\.0\.1):(\d+)/i.exec(fromEnv.trim())?.[1]
+  const ports = envPort ? [Number(envPort), ...LOCAL_PROXY_PORTS] : LOCAL_PROXY_PORTS
+  for (const port of [...new Set(ports)]) {
+    if (await canConnectTcp(port)) return `127.0.0.1:${port}`
+  }
+  return ''
+}
+
+async function getCoverProxySession(): Promise<Session | null> {
+  const now = Date.now()
+  if (!coverProxyCache || coverProxyCache.exp <= now) {
+    if (!coverProxyProbe) {
+      coverProxyProbe = findLocalProxy().finally(() => {
+        coverProxyProbe = null
+      })
+    }
+    try {
+      const rule = await coverProxyProbe
+      coverProxyCache = { rule, exp: Date.now() + COVER_PROXY_TTL }
+    } catch {
+      coverProxyCache = { rule: '', exp: Date.now() + COVER_PROXY_TTL }
+    }
+  }
+  const rule = coverProxyCache?.rule || ''
+  if (!rule) return null
+  if (!coverProxySession) coverProxySession = session.fromPartition('smx-cover-proxy')
+  if (coverProxyRule !== rule) {
+    await coverProxySession.setProxy({
+      proxyRules: `http=${rule};https=${rule}`,
+      proxyBypassRules: '<local>'
+    })
+    coverProxyRule = rule
+  }
+  return coverProxySession
+}
+
+function isBgmHost(remote: string): boolean {
+  try {
+    const h = new URL(remote).hostname.toLowerCase()
+    return h === 'bgm.tv' || h.endsWith('.bgm.tv') || h === 'bangumi.tv' || h.endsWith('.bangumi.tv')
+  } catch {
+    return false
+  }
+}
+
 /**
  * 走 Electron 网络栈的封面流：系统代理 / PAC 开启时使用。
  * Chromium 会自动按系统代理去解析并连接图床，避免 Node 直连时 DNS 失败整屏没图。
  */
-async function openProxiedStream(remote: string, referer: string | null): Promise<StreamOpen> {
+async function openProxiedStream(remote: string, referer: string | null, useSession?: Session): Promise<StreamOpen> {
   const ctl = new AbortController()
   let timer: NodeJS.Timeout | null = null
   const arm = (): void => {
@@ -417,12 +496,13 @@ async function openProxiedStream(remote: string, referer: string | null): Promis
   }
   if (referer) headers['Referer'] = referer
   try {
-    const res = await net.fetch(remote, {
+    const init = {
       method: 'GET',
       headers,
       signal: ctl.signal,
       redirect: 'follow'
-    })
+    } as const
+    const res = await (useSession ? useSession.fetch(remote, init) : net.fetch(remote, init))
     if (!res.ok) {
       clear()
       try {
@@ -499,8 +579,7 @@ async function openProxiedStream(remote: string, referer: string | null): Promis
  * 边下边回，浏览器拿到前几 KB 就能开始解码、逐行出图；每一块之间空闲超过 DL_TIMEOUT 就掐掉换路。
  * 系统代理开启时改走 net.fetch，避免 Node 直连解析不了图床域名导致封面全空。
  */
-async function openStream(remote: string, referer: string | null): Promise<StreamOpen> {
-  if (await usesSystemProxy(remote)) return openProxiedStream(remote, referer)
+async function openDirectStream(remote: string, referer: string | null): Promise<StreamOpen> {
   const ctl = new AbortController()
   let timer: NodeJS.Timeout | null = null
   const arm = (): void => {
@@ -653,6 +732,27 @@ async function openStream(remote: string, referer: string | null): Promise<Strea
     ctl.abort()
     return { ok: false, hard: false }
   }
+}
+
+/**
+ * 打开远程图片：系统代理优先；Bangumi 图床在部分网络下会被 DNS 污染，有本地代理（Clash 等）就直接走代理，
+ * 其它图床直连失败时也再试一次本地代理，避免整页封面退化成首字占位。
+ */
+async function openStream(remote: string, referer: string | null): Promise<StreamOpen> {
+  if (await usesSystemProxy(remote)) return openProxiedStream(remote, referer)
+  const bgm = isBgmHost(remote)
+  if (bgm) {
+    const proxySession = await getCoverProxySession()
+    if (proxySession) {
+      const via = await openProxiedStream(remote, referer, proxySession)
+      if (via.ok || via.hard) return via
+    }
+  }
+  const direct = await openDirectStream(remote, referer)
+  if (direct.ok || direct.hard || bgm) return direct
+  const proxySession = await getCoverProxySession()
+  if (proxySession) return openProxiedStream(remote, referer, proxySession)
+  return direct
 }
 
 export type CoverStream =

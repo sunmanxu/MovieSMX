@@ -29,6 +29,11 @@ export function isDirectMedia(url: string): boolean {
   }
 }
 
+/** Java Spider 返回的带请求头（Referer/UA）地址会走本机 ApiServer 的流代理 */
+export function isLocalProxyStream(url: string): boolean {
+  return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/proxy\/stream(?:\?|$)/i.test(url)
+}
+
 /** 从播放页 HTML 里捞直链：先认苹果CMS 的 player_aaaa，再退回全页正则 */
 function extractFromHtml(html: string): string | null {
   const unescaped = html.replace(/\\\//g, '/')
@@ -67,14 +72,14 @@ export async function resolvePlayUrl(raw: string, referer?: string): Promise<Res
       const { resolveRuntimePlay } = await import('./service')
       const url = await resolveRuntimePlay(site, flag, id)
       if (!url) return { ok: false, error: '解析为空：片源没有返回播放地址' }
-      if (isDirectMedia(url)) return { ok: true, url, direct: true }
+      if (isDirectMedia(url) || isLocalProxyStream(url)) return { ok: true, url, direct: true }
       // 有些蜘蛛返回的是解析页地址，再走一次页面抓直链
       return await resolvePlayUrl(url, referer)
     } catch (err) {
       return { ok: false, error: (err as Error).message || '片源解析失败' }
     }
   }
-  if (isDirectMedia(raw)) return { ok: true, url: raw, direct: true }
+  if (isDirectMedia(raw) || isLocalProxyStream(raw)) return { ok: true, url: raw, direct: true }
   // B站适配源：选集里存的是 B站播放页地址，走 B站 playurl 接口换成 mp4 直链
   if (/bilibili\.com\/video\/BV[0-9A-Za-z]+/i.test(raw)) {
     try {

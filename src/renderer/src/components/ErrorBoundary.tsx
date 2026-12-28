@@ -43,6 +43,8 @@ export class ErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     const { err } = this.state
     if (!err) return this.props.children
+    // React.lazy 会缓存失败；清空边界状态不能重新读取失败的模块。
+    const chunkFailed = /dynamically imported module|importing a module script failed|unable to preload css/i.test(err.message)
     return (
       <div className="err-boundary">
         <div className="eb-title">这个页面出了点问题</div>
@@ -58,8 +60,15 @@ export class ErrorBoundary extends Component<Props, State> {
           >
             回首页
           </button>
-          <button type="button" className="btn" onClick={() => this.setState({ err: null })}>
-            就地重试
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              if (chunkFailed) window.location.reload()
+              else this.setState({ err: null })
+            }}
+          >
+            {chunkFailed ? '重新加载页面' : '就地重试'}
           </button>
           <button
             type="button"

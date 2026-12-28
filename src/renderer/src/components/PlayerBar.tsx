@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CSSProperties,
   MouseEvent as ReactMouseEvent,
@@ -71,8 +71,6 @@ function Glyph({ name, size = 18, weight = 1.8 }: { name: GlyphName; size?: numb
 const GEAR_PATH =
   'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z'
 
-/** 倍速菜单的档位：0.1× 最慢、5× 最快，中间常用的都留了 */
-const RATES = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5] as const
 const fmtRate = (r: number): string => `${Number.isInteger(r) ? r.toFixed(1) : String(r)}×`
 
 /** 播放画面缩放/比例选项 */
@@ -403,7 +401,9 @@ function readStatPrefs(): StatPrefs {
 
 function readStatOpacity(): number {
   try {
-    const n = Number(localStorage.getItem(STAT_OPACITY_KEY))
+    const raw = localStorage.getItem(STAT_OPACITY_KEY)
+    if (raw === null) return DEFAULT_STAT_OPACITY
+    const n = Number(raw)
     if (!Number.isFinite(n)) return DEFAULT_STAT_OPACITY
     return Math.max(20, Math.min(100, Math.round(n)))
   } catch {
@@ -443,12 +443,126 @@ function fmtStatKbps(v: number | null): string {
   return v >= 1000 ? `${(v / 1000).toFixed(2)} Mbps` : `${Math.round(v)} kbps`
 }
 
+// 一秒一次的数据采样只更新顶部胶囊，不触发进度条、预览及底栏按钮重渲染。
+const PlayerStats = memo(function PlayerStats({ art, prefs, opacity }: {
+  art: Artplayer
+  prefs: StatPrefs
+  opacity: number
+}): JSX.Element {
+  const [data, setData] = useState<StatData>(EMPTY_STAT_DATA)
+  useEffect(() => {
+    let lastFrames: number | null = null
+    let lastTs = performance.now()
+    const sample = (): void => {
+      try {
+        const v = art.video
+        const now = performance.now()
+        const dt = (now - lastTs) / 1000
+        lastTs = now
+        const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null
+        const frames = q ? q.totalVideoFrames : null
+        let fps: number | null = null
+        if (!art.playing) {
+          fps = 0
+          lastFrames = frames
+        } else if (frames != null) {
+          if (lastFrames != null && dt > 0.2) {
+            fps = Math.max(0, (frames - lastFrames) / dt)
+          }
+          lastFrames = frames
+        }
+        let buf = 0
+        try {
+          const ranges = v.buffered
+          for (let i = 0; i < ranges.length; i++) {
+            if (ranges.start(i) <= v.currentTime + 0.25 && ranges.end(i) >= v.currentTime) {
+              buf = Math.max(0, ranges.end(i) - v.currentTime)
+              break
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        const hls = (art as unknown as { __hls?: Hls }).__hls
+        let kbps: number | null = null
+        let levelIdx = 0
+        let levelCount = 0
+        let levelHeight = 0
+        let speedKbps: number | null = null
+        let latency: number | null = null
+        if (hls) {
+          const idx =
+            hls.currentLevel >= 0
+              ? hls.currentLevel
+              : hls.loadLevel >= 0
+                ? hls.loadLevel
+                : hls.nextLevel
+          levelCount = hls.levels?.length ?? 0
+          const lv = idx >= 0 ? hls.levels?.[idx] : undefined
+          if (lv) {
+            levelIdx = idx + 1
+            levelHeight = lv.height || 0
+            if (lv.bitrate > 0) kbps = lv.bitrate / 1000
+          }
+          if (kbps == null) {
+            const br = hls.levels?.[idx]?.bitrate || hls.bandwidthEstimate || 0
+            if (br > 0) kbps = br / 1000
+          }
+          if (hls.bandwidthEstimate > 0) speedKbps = hls.bandwidthEstimate / 1000
+          try {
+            if (hls.levels?.[0]?.details?.live && Number.isFinite(hls.latency)) {
+              latency = Math.max(0, hls.latency)
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        setData({
+          fps,
+          kbps,
+          width: v.videoWidth || 0,
+          height: v.videoHeight || 0,
+          levelIdx,
+          levelCount,
+          levelHeight,
+          buffer: buf,
+          dropped: q?.droppedVideoFrames ?? 0,
+          speedKbps,
+          latency
+        })
+      } catch {
+        /* 播放器销毁中，忽略 */
+      }
+    }
+    sample()
+    const timer = window.setInterval(sample, 1000)
+    return () => window.clearInterval(timer)
+  }, [art])
+
+  return (
+    <div className="pb-stats" aria-label="实时信息" style={{ opacity: opacity / 100 }}>
+      {STAT_OPTIONS.filter((opt) => prefs[opt.key])
+        .map((opt) => ({ ...opt, value: statValue(opt.key, data) }))
+        .filter((opt) => opt.value != null)
+        .map((opt) => (
+          <div className="pb-stats-row" key={opt.key}>
+            <span>
+              {opt.label} <b>{opt.value}</b>
+            </span>
+          </div>
+        ))}
+    </div>
+  )
+})
+
 export interface PlayerBarProps {
   art: Artplayer | null
   /** 底部那条独立黑条开着（窗口已经往下加高，条子常驻） */
   dock: boolean
   shift: boolean
   dmOn: boolean
+  /** 弹幕整体延后秒数（正数=延后，负数=提前） */
+  dmDelay?: number
   /** 「本集共有 N 条弹幕（来源为 …）」，空串就不显示 */
   dmText: string
   prev: number
@@ -456,8 +570,14 @@ export interface PlayerBarProps {
   epOpen: boolean
   onPrev: () => void
   onNext: () => void
+  /** 单视频播放（网盘等）没有选集时隐藏上一集/下一集按钮 */
+  hideNav?: boolean
   /** 本地播放没有弹幕、也没有在线选集/下载：这些回调不传就把对应按钮整个不画 */
   onToggleDm?: () => void
+  /** 胶囊校准：正数=弹幕减慢（延后），负数=弹幕加速（提前） */
+  onDmNudge?: (delta: number) => void
+  /** 胶囊中间「归位」：弹幕时间轴清零 */
+  onDmReset?: () => void
   onOpenDmSet?: () => void
   onToggleShift?: () => void
   /** 右键下移按钮：弹「要不要留一条黑条」的那个小菜单 */
@@ -516,11 +636,10 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
   /** 实时信息各项开关（全局记忆，跨剧沿用） */
   const [statPrefs, setStatPrefs] = useState<StatPrefs>(readStatPrefs)
   const [statOpacity, setStatOpacity] = useState(readStatOpacity)
-  const [statData, setStatData] = useState<StatData>(EMPTY_STAT_DATA)
   const anyStat = Object.values(statPrefs).some(Boolean)
   const [skipOpen, setSkipOpen] = useState(false)
   const [skipNote, setSkipNote] = useState('')
-  const titleKeyNorm = seriesKey(p.titleKey)
+  const titleKeyNorm = useMemo(() => seriesKey(p.titleKey), [p.titleKey])
   const [titleMem, setTitleMem] = useState<TitleMemory>(() => getTitleMem(titleKeyNorm))
   const introDoneRef = useRef(false)
   const outroDoneRef = useRef(false)
@@ -539,7 +658,8 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
         const d = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : art.duration
         setTime(v.currentTime || 0)
         setDur(Number.isFinite(d) && d > 0 ? d : 0)
-        setPlaying(art.playing)
+        // 以 video.paused 为准：卡顿/缓冲时 readyState 会掉，Artplayer 的 playing 会误判成未播放，导致按钮点不动
+        setPlaying(!v.paused && !v.ended)
         setVol(art.volume)
         setMuted(art.muted)
         setFull(art.fullscreen)
@@ -686,38 +806,26 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
     }
   }, [art, titleKeyNorm])
 
-  /* 自动跳过片头 / 片尾：每集只自动触发一次，用户手动拖回去不再强行跳 */
+  /* 自动跳过片头 / 片尾：复用设置菜单和换集时读出的跳过点，不在定时器里反复解析存储。 */
+  const { intro, outro } = titleMem
   useEffect(() => {
-    if (!art) return
+    const hasIntro = typeof intro === 'number' && intro > 0
+    const hasOutro = typeof outro === 'number' && outro > 0
+    if (!art || (!hasIntro && !hasOutro)) return
     const check = (): void => {
+      if ((!hasIntro || introDoneRef.current) && (!hasOutro || outroDoneRef.current)) return
       try {
         if (!art.playing) return
         const t = art.currentTime || 0
         const d = Number.isFinite(art.video?.duration) && art.video.duration > 0 ? art.video.duration : art.duration || 0
-        const mem = getTitleMem(titleKeyNorm)
-        if (
-          !introDoneRef.current &&
-          typeof mem.intro === 'number' &&
-          mem.intro > 0 &&
-          d > mem.intro + 3 &&
-          t >= 0.25 &&
-          t < mem.intro - 0.5
-        ) {
+        if (hasIntro && !introDoneRef.current && d > intro + 3 && t >= 0.25 && t < intro - 0.5) {
           introDoneRef.current = true
-          art.currentTime = mem.intro
-          setSkipNote(`已跳过片头至 ${fmtTime(mem.intro)}`)
+          art.currentTime = intro
+          setSkipNote(`已跳过片头至 ${fmtTime(intro)}`)
         }
-        if (
-          !outroDoneRef.current &&
-          typeof mem.outro === 'number' &&
-          mem.outro > 0 &&
-          d > 0 &&
-          mem.outro < d - 1 &&
-          t >= mem.outro &&
-          t < d - 0.3
-        ) {
+        if (hasOutro && !outroDoneRef.current && d > 0 && outro < d - 1 && t >= outro && t < d - 0.3) {
           outroDoneRef.current = true
-          art.currentTime = Math.max(mem.outro, d - 0.08)
+          art.currentTime = Math.max(outro, d - 0.08)
           setSkipNote('已跳过片尾')
         }
       } catch {
@@ -726,7 +834,7 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
     }
     const timer = window.setInterval(check, 450)
     return () => window.clearInterval(timer)
-  }, [art, titleKeyNorm])
+  }, [art, titleKeyNorm, intro, outro])
 
   /* 跳过提示 3 秒后自己淡掉 */
   useEffect(() => {
@@ -773,105 +881,6 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
     setSkipOpen(false)
   }
 
-  /* 实时信息：每秒采一次 */
-  useEffect(() => {
-    if (!art || !anyStat) {
-      setStatData(EMPTY_STAT_DATA)
-      return
-    }
-    let alive = true
-    let lastFrames: number | null = null
-    let lastTs = performance.now()
-    const sample = (): void => {
-      if (!alive) return
-      try {
-        const v = art.video
-        const now = performance.now()
-        const dt = (now - lastTs) / 1000
-        lastTs = now
-        const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null
-        const frames = q ? q.totalVideoFrames : null
-        let fps: number | null = null
-        if (!art.playing) {
-          fps = 0
-          lastFrames = frames
-        } else if (frames != null) {
-          if (lastFrames != null && dt > 0.2) {
-            fps = Math.max(0, (frames - lastFrames) / dt)
-          }
-          lastFrames = frames
-        }
-        let buf = 0
-        try {
-          const ranges = v.buffered
-          for (let i = 0; i < ranges.length; i++) {
-            if (ranges.start(i) <= v.currentTime + 0.25 && ranges.end(i) >= v.currentTime) {
-              buf = Math.max(0, ranges.end(i) - v.currentTime)
-              break
-            }
-          }
-        } catch {
-          /* ignore */
-        }
-        const hls = (art as unknown as { __hls?: Hls }).__hls
-        let kbps: number | null = null
-        let levelIdx = 0
-        let levelCount = 0
-        let levelHeight = 0
-        let speedKbps: number | null = null
-        let latency: number | null = null
-        if (hls) {
-          const idx =
-            hls.currentLevel >= 0
-              ? hls.currentLevel
-              : hls.loadLevel >= 0
-                ? hls.loadLevel
-                : hls.nextLevel
-          levelCount = hls.levels?.length ?? 0
-          const lv = idx >= 0 ? hls.levels?.[idx] : undefined
-          if (lv) {
-            levelIdx = idx + 1
-            levelHeight = lv.height || 0
-            if (lv.bitrate > 0) kbps = lv.bitrate / 1000
-          }
-          if (kbps == null) {
-            const br = hls.levels?.[idx]?.bitrate || hls.bandwidthEstimate || 0
-            if (br > 0) kbps = br / 1000
-          }
-          if (hls.bandwidthEstimate > 0) speedKbps = hls.bandwidthEstimate / 1000
-          try {
-            if (hls.levels?.[0]?.details?.live && Number.isFinite(hls.latency)) {
-              latency = Math.max(0, hls.latency)
-            }
-          } catch {
-            /* ignore */
-          }
-        }
-        setStatData({
-          fps,
-          kbps,
-          width: v.videoWidth || 0,
-          height: v.videoHeight || 0,
-          levelIdx,
-          levelCount,
-          levelHeight,
-          buffer: buf,
-          dropped: q?.droppedVideoFrames ?? 0,
-          speedKbps,
-          latency
-        })
-      } catch {
-        /* 播放器销毁中，忽略 */
-      }
-    }
-    sample()
-    const timer = window.setInterval(sample, 1000)
-    return () => {
-      alive = false
-      window.clearInterval(timer)
-    }
-  }, [art, anyStat])
-
   const toggleStat = (key: StatKey): void => {
     setStatPrefs((prev) => {
       const next = { ...prev, [key]: !prev[key] }
@@ -907,7 +916,9 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
     return () => window.removeEventListener('keydown', onKey)
   }, [settingsOpen, skipOpen])
 
-  const applyRate = (r: number): void => {
+  const applyRate = (raw: number): void => {
+    // 0.05× 一档，覆盖 0.8 / 0.9 这类细调；限制在 0.1×～5×
+    const r = Math.min(5, Math.max(0.1, Math.round(raw * 20) / 20))
     if (art) art.playbackRate = r
     setRate(r)
     try {
@@ -940,20 +951,7 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
 
   return createPortal(
     <>
-      {anyStat ? (
-        <div className="pb-stats" aria-label="实时信息" style={{ opacity: statOpacity / 100 }}>
-          {STAT_OPTIONS.filter((opt) => statPrefs[opt.key])
-            .map((opt) => ({ ...opt, value: statValue(opt.key, statData) }))
-            .filter((opt) => opt.value != null)
-            .map((opt) => (
-              <div className="pb-stats-row" key={opt.key}>
-                <span>
-                  {opt.label} <b>{opt.value}</b>
-                </span>
-              </div>
-            ))}
-        </div>
-      ) : null}
+      {anyStat && art ? <PlayerStats art={art} prefs={statPrefs} opacity={statOpacity} /> : null}
       <div
         className={`player-bar${p.dock ? ' is-dock' : ''}${settingsOpen || skipOpen ? ' is-menu-open' : ''}`}
         data-dock={p.dock ? '1' : '0'}
@@ -993,34 +991,43 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
       </div>
 
       <div className="pb-row">
-        <button
-          type="button"
-          className="pb-btn"
-          disabled={p.prev < 0}
-          onClick={() => p.prev >= 0 && p.onPrev()}
-          {...tip('上一集')}
-        >
-          <Icon name="prev" size={19} strokeWidth={1.9} />
-        </button>
+        {!p.hideNav ? (
+          <button
+            type="button"
+            className="pb-btn"
+            disabled={p.prev < 0}
+            onClick={() => p.prev >= 0 && p.onPrev()}
+            {...tip('上一集')}
+          >
+            <Icon name="prev" size={19} strokeWidth={1.9} />
+          </button>
+        ) : null}
 
         <button
           type="button"
           className="pb-btn pb-play"
-          onClick={() => art?.toggle()}
+          onClick={() => {
+            const v = art?.video
+            if (!art || !v) return
+            if (v.paused) void art.play()
+            else art.pause()
+          }}
           {...tip(playing ? '暂停' : '播放')}
         >
           <Icon name={playing ? 'pause' : 'play'} size={20} strokeWidth={1.9} />
         </button>
 
-        <button
-          type="button"
-          className="pb-btn"
-          disabled={p.next < 0}
-          onClick={() => p.next >= 0 && p.onNext()}
-          {...tip('下一集')}
-        >
-          <Icon name="next" size={19} strokeWidth={1.9} />
-        </button>
+        {!p.hideNav ? (
+          <button
+            type="button"
+            className="pb-btn"
+            disabled={p.next < 0}
+            onClick={() => p.next >= 0 && p.onNext()}
+            {...tip('下一集')}
+          >
+            <Icon name="next" size={19} strokeWidth={1.9} />
+          </button>
+        ) : null}
 
         {/* 快进 80 秒：掐片头片尾用，一次跳一段；右键可记住本剧的片头/片尾跳过点 */}
         <button
@@ -1108,6 +1115,45 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
               <span className="pb-dmtext" title="本片弹幕">
                 {p.dmText}
               </span>
+            ) : null}
+            {p.onDmNudge && p.onDmReset ? (
+              <div className="pb-dmcap" role="group" aria-label="弹幕时间校准">
+                <button
+                  type="button"
+                  className="pb-dmcap-btn pb-dmcap-side"
+                  onClick={() => p.onDmNudge?.(-2)}
+                  aria-label="弹幕提前 2 秒"
+                  {...tip('弹幕提前 2 秒（减 2 秒）')}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  className={`pb-dmcap-btn pb-dmcap-mid${(p.dmDelay ?? 0) !== 0 ? ' is-active' : ''}`}
+                  onClick={p.onDmReset}
+                  aria-label="弹幕时间归位"
+                  {...tip(
+                    (p.dmDelay ?? 0) === 0
+                      ? '弹幕时间已归位（0s）'
+                      : `点击归位（当前${(p.dmDelay ?? 0) > 0 ? `延后 ${p.dmDelay}s` : `提前 ${-(p.dmDelay ?? 0)}s`}）`
+                  )}
+                >
+                  {(p.dmDelay ?? 0) === 0
+                    ? '0s'
+                    : (p.dmDelay ?? 0) > 0
+                      ? `延后 ${p.dmDelay}s`
+                      : `提前 ${-(p.dmDelay ?? 0)}s`}
+                </button>
+                <button
+                  type="button"
+                  className="pb-dmcap-btn pb-dmcap-side"
+                  onClick={() => p.onDmNudge?.(2)}
+                  aria-label="弹幕延后 2 秒"
+                  {...tip('弹幕延后 2 秒（加 2 秒）')}
+                >
+                  +
+                </button>
+              </div>
             ) : null}
             <button
             type="button"
@@ -1214,10 +1260,9 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
             type="button"
             className={`pb-btn pb-ep${p.epOpen ? ' is-on' : ''}`}
             onClick={p.onOpenEp}
-            {...tip('选集')}
+            {...tip('选集 / 片源')}
           >
-            <Icon name="layers" size={16} strokeWidth={1.7} />
-            <span>选集</span>
+            <span>选集/片源</span>
           </button>
         ) : null}
 
@@ -1253,18 +1298,45 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
                 <div className="ps-title">
                   播放速度 <span className="ps-cur">{fmtRate(rate)}</span>
                 </div>
-                <div className="ps-rate-grid">
-                  {RATES.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      className={`ps-chip${Math.abs(rate - r) < 0.001 ? ' on' : ''}`}
-                      onClick={() => applyRate(r)}
-                    >
-                      {fmtRate(r)}
-                    </button>
-                  ))}
+                <div className="ps-rate-row">
+                  <button
+                    type="button"
+                    className="ps-rate-step"
+                    aria-label="降低 0.1 倍速"
+                    disabled={rate <= 0.1}
+                    onClick={() => applyRate(rate - 0.1)}
+                  >
+                    −
+                  </button>
+                  <input
+                    type="range"
+                    className="ps-rate-range"
+                    min={0.1}
+                    max={5}
+                    step={0.05}
+                    value={rate}
+                    aria-label="播放速度"
+                    style={{ ['--pct' as string]: `${((rate - 0.1) / 4.9) * 100}%` }}
+                    onChange={(e) => applyRate(Number(e.target.value))}
+                  />
+                  <button
+                    type="button"
+                    className="ps-rate-step"
+                    aria-label="提高 0.1 倍速"
+                    disabled={rate >= 5}
+                    onClick={() => applyRate(rate + 0.1)}
+                  >
+                    +
+                  </button>
                 </div>
+                <div className="ps-rate-ticks" aria-hidden="true">
+                  <span style={{ left: '0%' }}>0.1×</span>
+                  <span style={{ left: `${(0.9 / 4.9) * 100}%` }}>1×</span>
+                  <span style={{ left: `${(1.9 / 4.9) * 100}%` }}>2×</span>
+                  <span style={{ left: `${(2.9 / 4.9) * 100}%` }}>3×</span>
+                  <span style={{ left: '100%' }}>5×</span>
+                </div>
+                <div className="ps-desc">拖动滑轨微调，步进 0.05×；两侧 − / + 每次调 0.1×</div>
               </section>
 
               {p.onBufSec ? (

@@ -8,15 +8,15 @@ import { isBiliHost } from './bili'
 import { registerIpc, isPlayMode } from './ipc'
 import { installImageCache, registerImageScheme } from './covers'
 import { installLocalFiles, isVideoFile, registerLocalScheme } from './local'
+import { installPanProtocol, registerPanScheme } from './pan'
 import { installNasProtocol, registerNasScheme } from './nas'
 import { dlState, initDownloads, setDlPush } from './downloads'
 import { ensureDanmakuService } from './danmakuService'
-import { checkFollows, ensureInternalCatPaw, ensurePresetTestSites, getSettings, listFollows, migrateOnce, repairLocalSubs, seedPreset, setFollowPush, warmFeeds } from './service'
+import { checkFollows, ensureInternalCatPaw, ensureInternalSync, ensurePresetTestSites, getSettings, listFollows, migrateOnce, repairLocalSubs, seedPreset, setFollowPush, warmFeeds } from './service'
 import { notifyFollow, setFollowOpenHandler } from './followNotify'
 import { lastSync, setSyncPush, syncNow } from './sync'
 import * as meta from './meta'
 import { JsonFile } from './store'
-import { warmIpFeeds } from './ipfeed'
 import { installCrashHandlers } from './crash'
 import { followSyncNow, notifyLocalFollowChange } from './followSync'
 
@@ -30,6 +30,8 @@ installCrashHandlers()
 registerImageScheme()
 // 本地视频协议（拖进来的 mp4 走它播放，自带 Range 支持）
 registerLocalScheme()
+// 网盘直连代理协议（百度网盘扫码登录后的视频流）
+registerPanScheme()
 // NAS 远程媒体代理协议（WebDAV / Emby / Jellyfin / Plex）
 registerNasScheme()
 
@@ -353,12 +355,16 @@ function createWindow(): void {
       fullScreen: win.isFullScreen(),
       pinned: win.isAlwaysOnTop()
     })
-    // 启动就把五个榜单的第一页铺进缓存，切哪个分类都是秒出；顺带把这一页的评分排队查好
+    // 命令行带进来的视频（双击 mp4 / 右键打开）：界面起来后直接播它
     setTimeout(() => {
       if (!win || win.isDestroyed()) return
-      // 命令行带进来的视频（双击 mp4 / 右键打开）：界面起来后直接播它
       const boot = fileArgOf(process.argv)
       if (boot && win) win.webContents.send(IPC.localOpenPath, boot)
+    }, 1500)
+    // 首页和首屏海报先拿资源；等界面稳定后再把榜单第一页铺进缓存，避免启动期抢网络/CPU。
+    setTimeout(() => {
+      if (!win || win.isDestroyed()) return
+      if (getSettings().libraryMode === true) return
       void warmFeeds((items) => {
         meta.metaWarm(
           items.map((v) => ({ name: v.name, year: v.year ?? '', sub: v.sub ?? '' })),
@@ -367,7 +373,7 @@ function createWindow(): void {
           }
         )
       })
-    }, 1500)
+    }, 4500)
   })
 
   let boundsTimer: NodeJS.Timeout | null = null
@@ -479,8 +485,10 @@ if (!gotLock) {
     installBiliReferer()
     installImageCache()
     installLocalFiles()
+    installPanProtocol()
     installNasProtocol()
     migrateOnce()
+    ensureInternalSync()
     repairLocalSubs()
     ensurePresetTestSites()
     seedPreset()
@@ -488,8 +496,6 @@ if (!gotLock) {
     createWindow()
     createTray()
     registerIpc(win!)
-    // 漫威 / DC 片池随包内置：开机就读进内存并预热封面，进分类零等待
-    warmIpFeeds()
     // 下载队列：队列一变就推给界面；上次没下完的起来接着排
     setDlPush(() => {
       if (!win || win.isDestroyed()) return

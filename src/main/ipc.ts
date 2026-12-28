@@ -13,10 +13,10 @@ import type {
   FavoriteItem,
   FollowInput,
   HistoryItem,
-  NasSourceInput,
   UpdateInfo,
   ReleaseRepo,
   DlRequest,
+  NasSourceInput,
   Vod
 } from '@shared/types'
 import { resolvePlayUrl } from './resolve'
@@ -69,6 +69,7 @@ import { ffInstall, ffRemove, ffState } from './ffmpeg'
 import { aiUpscaleOutDir, aiUpscaleStatus, cancelAiUpscale, runAiUpscale } from './upscaleTools'
 import { aiChat, aiModels, getAiConfig, setAiConfig } from './ai'
 import { lastSync, setSyncDir, syncDirOf, syncNow, syncStatus } from './sync'
+import { panList, panLogout, panQrPoll, panQrStart, panStatus } from './pan'
 import { browseNas, listNas, listSmbShares, removeNas, saveNas, searchNas, testNas } from './nas'
 import { createP2POffer, p2pStatus, receiveP2PFiles, resolveP2PCode } from './p2p'
 import { notifyFollow } from './followNotify'
@@ -368,8 +369,9 @@ export function registerIpc(win: BrowserWindow): void {
       epLabel: string,
       epIndex: number,
       merge = true,
-      onlyDandan = false
-    ) => fetchDanmaku(name, epLabel, epIndex, merge, onlyDandan === true)
+      onlyDandan = false,
+      options?: import('@shared/types').DanmakuFetchOptions
+    ) => fetchDanmaku(name, epLabel, epIndex, merge, onlyDandan === true, options)
   )
   // 片名对不上时，让用户自己搜一次、挑一个条目
   ipcMain.handle(IPC.danmakuSearch, (_e, keyword: string, onlyDandan = false) =>
@@ -629,6 +631,13 @@ export function registerIpc(win: BrowserWindow): void {
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true }
     return setSyncDir(r.filePaths[0])
   })
+
+  // ---- 网盘直连（百度 / 夸克 / 115）
+  ipcMain.handle(IPC.panStatus, (_e, provider?: string) => panStatus(provider))
+  ipcMain.handle(IPC.panQrStart, (_e, provider?: string) => panQrStart(provider))
+  ipcMain.handle(IPC.panQrPoll, (_e, token: string) => panQrPoll(String(token ?? '')))
+  ipcMain.handle(IPC.panLogout, (_e, provider?: string) => panLogout(provider))
+  ipcMain.handle(IPC.panList, (_e, provider?: string, dir?: string) => panList(provider, String(dir ?? '')))
 
   // ---- D5 NAS 片库
   ipcMain.handle(IPC.nasList, () => listNas())

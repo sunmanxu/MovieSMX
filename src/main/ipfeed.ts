@@ -269,22 +269,6 @@ function warmCovers(items: Vod[]): void {
 }
 
 /**
- * 开机预热：把随包 / 本地片池读进内存并催一遍封面缓存，界面一点漫威 / DC 就能直接出卡。
- */
-export function warmIpFeeds(): void {
-  const all = load()
-  for (const owner of OWNERS) {
-    const items = all[owner]?.items ?? []
-    if (items.length) {
-      warmCovers(items)
-    } else {
-      // 没快照的旧环境才需要联网慢慢扫
-      void ipFeed(owner).catch(() => {})
-    }
-  }
-}
-
-/**
  * 前端入口：有缓存就直接给（不再按 TTL 过期重扫）；
  * 缓存为空或手动「重扫」时才联网，每次推进一批关键词。
  */

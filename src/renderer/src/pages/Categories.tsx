@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { CatKey, RatingHint, SiteCatKey, TodayPicks, Vod } from '@shared/types'
@@ -24,12 +24,11 @@ import { McuTimelineDialog, MCU_TIMELINE_SOURCE_URL } from '@/components/McuTime
 import { DcTimelineDialog, DC_TIMELINE_SOURCE_URL } from '@/components/DcTimelineDialog'
 import { primeRatings, refreshDoubanWatched, toast, useStore } from '@/store'
 import { metaKeyOf } from '@/lib/rating'
-import { imgUrl } from '@/lib/img'
 import { useDoubanFilter } from '@/lib/doubanFilter'
-import { IpCategory } from './IpCategory'
 import marvelLogo from '@/assets/marvel-logo.svg'
 import dcLogo from '@/assets/dc-logo.svg'
 
+const IpCategory = lazy(() => import('./IpCategory').then((m) => ({ default: m.IpCategory })))
 type TabKey = CatKey | 'picks'
 
 const CHIPS: { key: TabKey; label: string }[] = [
@@ -148,51 +147,6 @@ function hydrateFeeds(): void {
 // 模块一加载就把上次的片单读回来，别等任何 effect 排到
 hydrateFeeds()
 
-/** 预取用的 Image 对象要留着引用：GC 掉了 Chromium 有时会中止还没下完的请求 */
-const KEEP_IMGS: HTMLImageElement[] = []
-
-/** 分类首屏的封面也顺手预取：主进程后台落缓存 + 渲染层提前解码，切页/切分类都不断流 */
-function prefetchPics(items: Vod[], limit: number): void {
-  const urls: string[] = []
-  for (const v of items.slice(0, limit)) {
-    const pic = String(v.pic ?? '')
-    if (!/^https?:\/\//i.test(pic)) continue
-    urls.push(pic)
-    const im = new Image()
-    im.decoding = 'async'
-    im.src = imgUrl(pic, undefined, true)
-    KEEP_IMGS.push(im)
-  }
-  if (KEEP_IMGS.length > 400) KEEP_IMGS.splice(0, KEEP_IMGS.length - 400)
-  // 主进程用原图落盘：即使马上切到直播页，后台下载也不会被渲染层卸载打断
-  try {
-    void window.api.coverPrefetch?.(urls)
-  } catch {
-    /* ignore */
-  }
-}
-
-let picksWarmStarted = false
-/** 开机后台把默认首页「精选口碑好片」的片单和整屏海报一起拉好（不依赖首页组件是否还挂着） */
-function warmPicksFeed(): void {
-  if (picksWarmStarted) return
-  picksWarmStarted = true
-  void window.api
-    .curatedMix(30, 0)
-    .then((list) => {
-      const ok = (list ?? []).filter((v) => v && v.pic && !isAdult(v))
-      if (!ok.length) {
-        picksWarmStarted = false
-        return
-      }
-      prefetchPics(ok, ok.length)
-      void primeRatings(ok.map((v) => ({ name: v.name, year: v.year ?? '', sub: v.sub ?? '' })))
-    })
-    .catch(() => {
-      picksWarmStarted = false
-    })
-}
-
 /** 后台分类只让主进程悄悄落缓存：不额外占浏览器连接，把首屏连接留给当前首页海报 */
 function prefetchPicsBehind(items: Vod[], limit: number): void {
   const urls: string[] = []
@@ -237,7 +191,6 @@ export function warmCategoryFeeds(): void {
   if (warmStarted) return
   warmStarted = true
   hydrateFeeds()
-  warmPicksFeed()
   WARM_KEYS.forEach((key, i) => {
     window.setTimeout(() => warmOne(key), 1400 + i * 900)
   })
@@ -371,15 +324,11 @@ export function Categories(): JSX.Element {
     if (!chips.some((c) => c.key === cat)) selectCat('movie')
   }, [chips, cat, selectCat])
 
-  /**
-   * 漫威 / DC 两块常驻：切换只切可见性，不卸组件。
-   * 一卸一挂封面就得从磁盘重读一遍，中间会闪一整屏灰块，看着像作品丢了。
-   * 第一次进到这两类里才挂，挂上就不拆了。
-   */
-  const [ipOn, setIpOn] = useState(() => settings.modIp !== false)
+  // 首次进入对应片池才挂载；访问过的仍保持常驻，来回切换不重置视图和封面。
+  const [visitedIp, setVisitedIp] = useState<('marvel' | 'dc')[]>([])
   useEffect(() => {
-    if (isIp(cat) || settings.modIp !== false) setIpOn(true)
-  }, [cat, settings.modIp])
+    if (isIp(cat)) setVisitedIp((prev) => (prev.includes(cat) ? prev : [...prev, cat]))
+  }, [cat])
 
   const pageRef = useRef(0)
   const seqRef = useRef(0)
@@ -643,8 +592,8 @@ export function Categories(): JSX.Element {
         if (!live) return
         const ok = (list ?? []).filter((v) => v && v.pic && !isAdult(v))
         if (ok.length) {
+          // 名作墙的 Poster 已 eager 加载，直接走同一条图片缓存/失败回退链。
           setMix(ok)
-          prefetchPics(ok, ok.length)
           setMixErr('')
           setMixLoading(false)
           return
@@ -991,11 +940,13 @@ export function Categories(): JSX.Element {
         </div>
       ) : null}
 
-      {ipOn ? (
+      {settings.modIp !== false && (visitedIp.length > 0 || isIp(cat)) ? (
         <div className="ip-panes">
-          {(['marvel', 'dc'] as const).map((k) => (
+          {(['marvel', 'dc'] as const).filter((k) => cat === k || visitedIp.includes(k)).map((k) => (
             <div key={k} className={`ip-pane${cat === k ? '' : ' off'}`} aria-hidden={cat !== k}>
-              <IpCategory owner={k} active={cat === k} barReady={!!barHost} />
+              <Suspense fallback={<div className="cat-empty" role="status">正在加载片单…</div>}>
+                <IpCategory owner={k} active={cat === k} barReady={!!barHost} />
+              </Suspense>
             </div>
           ))}
         </div>

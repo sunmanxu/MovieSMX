@@ -109,17 +109,129 @@ class Program
         return true;
     }
 
+    static void DisposeDdc()
+    {
+        for (int i = 0; i < DdcArrays.Count; i++)
+        {
+            try { DestroyPhysicalMonitors((uint)DdcArrays[i].Length, DdcArrays[i]); } catch { }
+        }
+        DdcArrays.Clear();
+        Ddc.Clear();
+    }
+
+    static bool EnumerateDdc()
+    {
+        DisposeDdc();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, EnumCallback, IntPtr.Zero);
+        return Ddc.Count > 0;
+    }
+
     static bool InitDdc()
     {
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, EnumCallback, IntPtr.Zero);
-        if (Ddc.Count == 0) return false;
+        if (!EnumerateDdc()) return false;
         DdcMonitor first = Ddc[0];
         _last = ClampPercent((int)Math.Round((first.Cur - first.Min) * 100.0 / (first.Max - first.Min)));
         return true;
     }
 
+    static void DisposeWmi()
+    {
+        for (int i = 0; i < WmiMethods.Count; i++)
+        {
+            try { WmiMethods[i].Dispose(); } catch { }
+        }
+        WmiMethods.Clear();
+        _useWmi = false;
+    }
+
+    static bool ReadMonitor(DdcMonitor m, out int percent)
+    {
+        percent = _last;
+        uint min, cur, max;
+        bool viaVcp = false;
+        bool ok = GetMonitorBrightness(m.Handle, out min, out cur, out max);
+        if (!ok || max <= min)
+        {
+            uint type, vcpCur, vcpMax;
+            if (GetVCPFeatureAndVCPFeatureReply(m.Handle, 0x10, out type, out vcpCur, out vcpMax) && vcpMax > 0)
+            {
+                min = 0;
+                cur = vcpCur;
+                max = vcpMax;
+                viaVcp = true;
+                ok = true;
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+        if (!ok || max <= min) return false;
+        m.Min = min;
+        m.Cur = cur;
+        m.Max = max;
+        m.ViaVcp = viaVcp;
+        percent = ClampPercent((int)Math.Round((cur - min) * 100.0 / (max - min)));
+        return true;
+    }
+
+    static bool ReadDdcCurrent()
+    {
+        for (int i = 0; i < Ddc.Count; i++)
+        {
+            int pct;
+            if (ReadMonitor(Ddc[i], out pct))
+            {
+                _last = pct;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool ReadWmiCurrent()
+    {
+        try
+        {
+            using (ManagementObjectSearcher s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
+            using (ManagementObjectCollection rows = s.Get())
+            {
+                foreach (ManagementObject row in rows)
+                {
+                    object v = row["CurrentBrightness"];
+                    if (v != null && v != DBNull.Value)
+                    {
+                        _last = ClampPercent(Convert.ToInt32(v));
+                        return true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 读取失败时保留缓存值
+        }
+        return false;
+    }
+
+    static bool RefreshCurrent()
+    {
+        if (_useWmi)
+        {
+            if (ReadWmiCurrent()) return true;
+            DisposeWmi();
+            if (InitWmi() && ReadWmiCurrent()) return true;
+            return false;
+        }
+        if (ReadDdcCurrent()) return true;
+        // 显示器重插/休眠后句柄可能失效：重新枚举再读一次
+        if (EnumerateDdc() && ReadDdcCurrent()) return true;
+        return false;
+    }
+
     static bool InitWmi()
     {
+        DisposeWmi();
         try
         {
             using (ManagementObjectSearcher s = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
@@ -210,6 +322,8 @@ class Program
             if (line == "quit") break;
             if (line == "get")
             {
+                // 实时回读硬件：HubSMX 等其它程序改了亮度，这里也要拿到最新值
+                RefreshCurrent();
                 Reply("VAL " + _last);
                 continue;
             }
@@ -223,6 +337,17 @@ class Program
                 }
                 n = ClampPercent(n);
                 bool success = _useWmi ? SetWmi(n) : SetDdc(n);
+                if (!success && !_useWmi)
+                {
+                    // 写入失败/显示器句柄失效：重新枚举显示器后重试一次
+                    if (EnumerateDdc()) success = SetDdc(n);
+                }
+                if (!success && _useWmi)
+                {
+                    // WMI 句柄失效时重新初始化再试
+                    DisposeWmi();
+                    if (InitWmi()) success = SetWmi(n);
+                }
                 if (!success)
                 {
                     // DDC 偶发失败时再走一遍 WMI
