@@ -7,6 +7,7 @@ import { WinBar } from '@/components/WinBar'
 import { FrostBand } from '@/components/FrostBand'
 import { ScrollRail } from '@/components/ScrollRail'
 import { CloseConfirm } from '@/components/CloseConfirm'
+import { WhatsNewDialog } from '@/components/WhatsNewDialog'
 import { DoubanMarkProvider } from '@/components/DoubanMarkMenu'
 import { DropZone } from '@/components/DropZone'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -309,6 +310,7 @@ function Layout(): JSX.Element {
       {!bare ? <FrostBand /> : null}
       {!bare ? <ScrollRail /> : null}
       <CloseConfirm />
+      <WhatsNewDialog />
       <DropZone />
       {toastText ? <div className="toast">{toastText}</div> : null}
     </div>
