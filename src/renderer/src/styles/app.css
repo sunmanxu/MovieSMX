@@ -6289,120 +6289,151 @@ body.mx-menu .pb-dmcap-btn[data-tip]::after {
   border-top: 1px solid var(--line);
 }
 
-/* 更新后的版本亮点弹窗 */
-.wn-mask {
-  z-index: 85;
+/* 使用说明书弹窗 */
+.guide-mask {
+  z-index: 220;
 }
 
-.wn-panel {
-  width: min(480px, 86vw);
-  max-height: 76vh;
+.guide-panel {
+  width: min(600px, 90vw);
+  max-height: 80vh;
 }
 
-.wn-head {
-  padding: 12px 15px;
+.guide-head {
+  padding: 13px 16px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%);
 }
 
-.wn-title-row {
+.guide-title-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 11px;
   min-width: 0;
 }
 
-.wn-title-row h3 {
+.guide-badge {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.guide-title-row h3 {
   font-size: 14px;
   letter-spacing: 0.2px;
 }
 
-.wn-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-}
-
-.wn-body {
-  padding: 14px 15px 15px;
-}
-
-.wn-version {
-  font-size: 11.5px;
+.guide-title-row p {
+  margin: 2px 0 0;
+  font-size: 11px;
   color: var(--text-3);
-  letter-spacing: 0.6px;
 }
 
-.wn-sub {
-  margin: 5px 0 12px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--text-2);
-}
-
-.wn-list {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
+.guide-body {
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 16px;
+  padding: 14px 16px 16px;
 }
 
-.wn-item {
+.guide-sec-head {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
 }
 
-.wn-num {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  margin-top: 1px;
-  border-radius: 50%;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-.wn-item-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.wn-item-text b {
-  font-size: 12.5px;
+.guide-sec-head h4 {
+  margin: 0;
+  font-size: 12px;
   font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.4px;
+}
+
+.guide-sec-head span {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.guide-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-3) 55%, transparent);
+}
+
+.guide-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 8px 0;
+}
+
+.guide-row + .guide-row {
+  border-top: 1px dashed var(--line);
+}
+
+.guide-key {
+  justify-self: start;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
   color: var(--text);
 }
 
-.wn-item-text span {
+.guide-text {
   font-size: 12px;
-  line-height: 1.62;
+  line-height: 1.65;
   color: var(--text-2);
   word-break: break-word;
 }
 
-.wn-foot {
-  padding: 10px 15px;
+.guide-foot {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
 }
 
-.wn-ok {
-  min-width: 82px;
+.guide-foot-tip {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.guide-ok {
+  flex: none;
+  min-width: 80px;
+}
+
+.sidebar-guide {
+  height: 36px;
+  margin-bottom: 2px;
+  font-size: 12px;
+}
+
+@media (max-width: 560px) {
+  .guide-row {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+
+  .guide-foot-tip {
+    display: none;
+  }
 }
 
 /* 关闭确认：跟软件同一套深色风格 */

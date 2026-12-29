@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { toast, updateSettings, useStore } from '@/store'
 import { followHasUpdate } from '@shared/follow'
 import { Icon } from './Icon'
+import { GuideDialog } from './GuideDialog'
 import { prefetchPage } from '@/lib/pageChunks'
 import logo64 from '@/assets/logo-64.png'
 import logo128 from '@/assets/logo-128.png'
@@ -41,6 +42,7 @@ export function Sidebar(): JSX.Element {
   const path = useLocation().pathname
   const siteCount = subs.filter((s) => s.enabled && !s.hidden).reduce((n, s) => n + s.sites.length, 0)
   const [expanded, setExpanded] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1')
+  const [guideOpen, setGuideOpen] = useState(false)
   const nav = libraryMode
     ? NAV.filter((item) => LIBRARY_TABS.has(item.to)).map((item) =>
         item.to === '/' ? { ...item, label: '我的片库' } : item
@@ -122,6 +124,16 @@ export function Sidebar(): JSX.Element {
         ) : null}
         <button
           type="button"
+          className="sidebar-toggle sidebar-guide"
+          title="使用说明书"
+          aria-label="打开使用说明书"
+          onClick={() => setGuideOpen(true)}
+        >
+          <Icon name="info" size={17} />
+          <span className="nav-label">使用说明书</span>
+        </button>
+        <button
+          type="button"
           className="sidebar-toggle"
           title={expanded ? '收起侧栏' : '展开侧栏'}
           aria-label={expanded ? '收起侧栏' : '展开侧栏'}
@@ -131,6 +143,7 @@ export function Sidebar(): JSX.Element {
           <Icon name={expanded ? 'chevron-left' : 'chevron-right'} size={17} />
         </button>
       </div>
+      {guideOpen ? <GuideDialog onClose={() => setGuideOpen(false)} /> : null}
     </aside>
   )
 }
