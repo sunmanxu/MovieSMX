@@ -73,6 +73,12 @@ const GEAR_PATH =
 
 const fmtRate = (r: number): string => `${Number.isInteger(r) ? r.toFixed(1) : String(r)}×`
 
+/** 倍速滑轨以 1.0× 居中：左半段 0.1×～1.0×，右半段 1.0×～5.0× */
+const rateToSliderPos = (r: number): number =>
+  r <= 1 ? ((r - 0.1) / 0.9) * 50 : 50 + ((r - 1) / 4) * 50
+const sliderPosToRate = (pos: number): number =>
+  pos <= 50 ? 0.1 + (pos / 50) * 0.9 : 1 + ((pos - 50) / 50) * 4
+
 /** 播放画面缩放/比例选项 */
 const ZOOM_OPTIONS: { id: VideoZoomMode; label: string; desc: string }[] = [
   { id: 'default', label: '保持比例', desc: '按片源原始比例完整显示，不裁剪不变形' },
@@ -928,6 +934,13 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
     }
   }
 
+  /** 右键倍速按钮或滑轨：回到默认 1.0× */
+  const resetRate = (e: ReactMouseEvent): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    applyRate(1)
+  }
+
   /* volHigh 走图标库的 volume，volLow / volMute 仍用自绘（lucide 同族路径） */
   const volIcon: 'volHigh' | 'volLow' | 'volMute' =
     muted || vol <= 0 ? 'volMute' : vol < 0.5 ? 'volLow' : 'volHigh'
@@ -1295,48 +1308,84 @@ export function PlayerBar(p: PlayerBarProps): JSX.Element | null {
             </div>
             <div className="ps-body">
               <section className="ps-sec">
-                <div className="ps-title">
-                  播放速度 <span className="ps-cur">{fmtRate(rate)}</span>
+                <div className="ps-rate-head">
+                  <span>播放速度</span>
+                  <b>{fmtRate(rate)}</b>
                 </div>
                 <div className="ps-rate-row">
                   <button
                     type="button"
-                    className="ps-rate-step"
-                    aria-label="降低 0.1 倍速"
-                    disabled={rate <= 0.1}
-                    onClick={() => applyRate(rate - 0.1)}
+                    className={`ps-rate-step is-num${rate <= 0.1 ? ' is-disabled' : ''}`}
+                    aria-label="降低 0.5 倍速"
+                    aria-disabled={rate <= 0.1}
+                    onClick={() => {
+                      if (rate > 0.1) applyRate(rate - 0.5)
+                    }}
+                    onContextMenu={resetRate}
                   >
-                    −
+                    -0.5
+                  </button>
+                  <button
+                    type="button"
+                    className={`ps-rate-step is-num${rate <= 0.1 ? ' is-disabled' : ''}`}
+                    aria-label="降低 0.1 倍速"
+                    aria-disabled={rate <= 0.1}
+                    onClick={() => {
+                      if (rate > 0.1) applyRate(rate - 0.1)
+                    }}
+                    onContextMenu={resetRate}
+                  >
+                    -0.1
                   </button>
                   <input
                     type="range"
                     className="ps-rate-range"
-                    min={0.1}
-                    max={5}
-                    step={0.05}
-                    value={rate}
+                    min={0}
+                    max={100}
+                    step={0.1}
+                    value={Math.min(100, Math.max(0, rateToSliderPos(rate)))}
                     aria-label="播放速度"
-                    style={{ ['--pct' as string]: `${((rate - 0.1) / 4.9) * 100}%` }}
-                    onChange={(e) => applyRate(Number(e.target.value))}
+                    title="右键点击回到 1.0×"
+                    style={{
+                      ['--fill-a' as string]: `${Math.min(rateToSliderPos(rate), 50)}%`,
+                      ['--fill-b' as string]: `${Math.max(rateToSliderPos(rate), 50)}%`
+                    }}
+                    onChange={(e) => applyRate(sliderPosToRate(Number(e.target.value)))}
+                    onContextMenu={resetRate}
                   />
                   <button
                     type="button"
-                    className="ps-rate-step"
+                    className={`ps-rate-step is-num${rate >= 5 ? ' is-disabled' : ''}`}
                     aria-label="提高 0.1 倍速"
-                    disabled={rate >= 5}
-                    onClick={() => applyRate(rate + 0.1)}
+                    aria-disabled={rate >= 5}
+                    onClick={() => {
+                      if (rate < 5) applyRate(rate + 0.1)
+                    }}
+                    onContextMenu={resetRate}
                   >
-                    +
+                    +0.1
+                  </button>
+                  <button
+                    type="button"
+                    className={`ps-rate-step is-num${rate >= 5 ? ' is-disabled' : ''}`}
+                    aria-label="提高 0.5 倍速"
+                    aria-disabled={rate >= 5}
+                    onClick={() => {
+                      if (rate < 5) applyRate(rate + 0.5)
+                    }}
+                    onContextMenu={resetRate}
+                  >
+                    +0.5
                   </button>
                 </div>
                 <div className="ps-rate-ticks" aria-hidden="true">
                   <span style={{ left: '0%' }}>0.1×</span>
-                  <span style={{ left: `${(0.9 / 4.9) * 100}%` }}>1×</span>
-                  <span style={{ left: `${(1.9 / 4.9) * 100}%` }}>2×</span>
-                  <span style={{ left: `${(2.9 / 4.9) * 100}%` }}>3×</span>
+                  <span style={{ left: '50%' }}>1.0×</span>
+                  <span style={{ left: '62.5%' }}>2×</span>
+                  <span style={{ left: '75%' }}>3×</span>
                   <span style={{ left: '100%' }}>5×</span>
                 </div>
-                <div className="ps-desc">拖动滑轨微调，步进 0.05×；两侧 − / + 每次调 0.1×</div>
+                <div className="ps-desc">默认 1.0× 居中，向左减速 / 向右加速；滑轨步进 0.05×，两侧按钮可 ±0.1× / ±0.5×；右键按钮或滑轨回到 1.0×</div>
               </section>
 
               {p.onBufSec ? (

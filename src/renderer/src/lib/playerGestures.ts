@@ -141,10 +141,10 @@ export interface AttachPlayerGesturesOptions {
 
 /**
  * 播放画面快捷操作（鼠标 / 触摸共用）：
- * - 滚轮：音量 ±5%；Ctrl + 滚轮：画面亮度（CSS 滤镜，仅本机，不同步）；
- *   Shift + 滚轮：显示器亮度（硬件 DDC/CI，和 HubSMX 同步同一块屏幕）
- * - 右键按住左右拖：临时调速，松手恢复原速
- * - 左键 / 触摸长按约 350ms 后左右拖：临时调速，松手恢复原速
+ * - 滚轮：按鼠标所在区域调节，左侧 1/4 显示器亮度、中左 1/4 画面亮度、右半屏音量；
+ *   每格 1%，高精度滚动累计折算；Ctrl + 滚轮固定画面亮度，Shift + 滚轮固定显示器亮度
+ * - 右键按住左右拖：临时调速，点左键可固定倍率，松手恢复原速（未固定时）
+ * - 左键 / 触摸长按约 350ms 后左右拖：临时调速，点右键可固定倍率，松手恢复原速（未固定时）
  * - 左键 / 触摸按画面上下拖：左侧 1/4 显示器亮度、中间 1/4 画面亮度、右半屏音量
  */
 export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => void {
@@ -163,11 +163,14 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
 
   const RATE_MIN = 0.1
   const RATE_MAX = 5
+  /** 水平拖动每 240px 变化 1 倍速，左滑约 24px 对应 0.1×，方便微调到 0.8 / 0.9 */
+  const RATE_DRAG_PX = 240
   let holdTimer = 0
   let pillHideTimer = 0
   let holding = false
   let rightHolding = false
   let restoreRate = 1
+  let rateBase = 1
   let holdFromX = 0
   let lastHoldRate = 0
   let holdDir: 'up' | 'down' | 'none' = 'none'
@@ -191,6 +194,15 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
   let lastMoveEvent: PointerEvent | null = null
   let hwWheelRefresh: Promise<void> = Promise.resolve()
   let hwWheelActiveUntil = 0
+  let zoneHideTimer = 0
+  /** 滚轮按累计行程折算 1% 小步，避免高精度触控板一次跳太多 */
+  let wheelKind: AdjustKind | null = null
+  let wheelAccum = 0
+  let wheelAccumTimer = 0
+  /** 锁定倍率后的鼠标按下保护时间，拦掉同一次点击的尾巴 */
+  let rateLockGuardUntil = 0
+  /** 锁定倍率时按键还没松开，等真正松手后再放掉 click 拦截 */
+  let lockedPointerPending = false
 
   const isIgnored = (target: EventTarget | null): boolean => {
     const el = target as HTMLElement | null
@@ -240,20 +252,47 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
     }
     lastHoldRate = rate
     v.playbackRate = rate
-    const startText = source === 'right' ? '右键拖动调速 · 左右移动' : '长按加速中 · 左右移动调速'
+    const lockHint = source === 'right' ? '点左键固定' : '点右键固定'
+    const startText = source === 'right' ? `右键拖动调速 · ${lockHint}` : `长按拖动调速 · ${lockHint}`
     const text =
       holdDir === 'up'
-        ? '加速 →'
+        ? `加速 → · ${lockHint}`
         : holdDir === 'down'
-          ? '← 减速'
+          ? `← 减速 · ${lockHint}`
           : initial
             ? startText
             : rate >= RATE_MAX
-              ? '已达最高倍速'
+              ? `已达最高倍速 · ${lockHint}`
               : rate <= RATE_MIN
-                ? '已达最低倍速'
-                : '左右移动调速'
+                ? `已达最低倍速 · ${lockHint}`
+                : `左右移动 · ${lockHint}`
     showPill({ value: `${rate.toFixed(1)}×`, text, dir: holdDir })
+  }
+
+  /** 调速拖动中点击另一侧按键：把当前倍率固定下来，松手也不再恢复原速 */
+  const lockRate = (): void => {
+    const v = art?.video
+    if (!v) return
+    const canLock = rightHolding || (holding && holdSource === 'left')
+    if (!canLock) return
+    const rate = Math.min(RATE_MAX, Math.max(RATE_MIN, Math.round((v.playbackRate || 1) * 10) / 10))
+    v.playbackRate = rate
+    window.clearTimeout(holdTimer)
+    rightHolding = false
+    holding = false
+    pressed = false
+    activePointer = null
+    holdDir = 'none'
+    lastMoveEvent = null
+    try {
+      localStorage.setItem('smx.rate', String(rate))
+    } catch {
+      /* 存不了就算了，本次播放仍保持固定后的倍率 */
+    }
+    swallowClick = true
+    lockedPointerPending = true
+    rateLockGuardUntil = Date.now() + 260
+    showPill({ value: `${rate.toFixed(1)}×`, text: '已固定倍率', dir: 'none' }, 1300)
   }
 
   const applyAdjustValue = (kind: AdjustKind, rounded: number): void => {
@@ -299,6 +338,15 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
     showPill({ value: `${rounded}%`, text: adjustLabel(kind), dir: adjustDir })
   }
 
+  const flashWheelZone = (kind: AdjustKind): void => {
+    if (zoneHideTimer) window.clearTimeout(zoneHideTimer)
+    onZone({ kind })
+    zoneHideTimer = window.setTimeout(() => {
+      zoneHideTimer = 0
+      if (!pressed && !holding && !adjusting && !rightHolding) onZone(null)
+    }, 900)
+  }
+
   const wheelAdjust = (kind: AdjustKind, step: number): void => {
     let effective = kind
     if (effective === 'hw' && !hwBrightRef.current.supported) effective = 'video'
@@ -310,6 +358,7 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
           : Math.round((art.muted ? 0 : (art.video?.volume ?? 0.8)) * 100)
     const next = Math.min(100, Math.max(0, cur + step))
     if (next !== cur) applyAdjustValue(effective, next)
+    flashWheelZone(effective)
     showPill(
       { value: `${next}%`, text: adjustLabel(effective), dir: step > 0 ? 'up' : 'down' },
       1100
@@ -321,8 +370,22 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
     const v = art?.video
     if (!v) return
 
+    if (e.pointerType === 'mouse' && e.button === 0 && rightHolding) {
+      e.preventDefault()
+      e.stopPropagation()
+      lockRate()
+      return
+    }
+    if (e.pointerType === 'mouse' && e.button === 2 && holding && holdSource === 'left') {
+      e.preventDefault()
+      e.stopPropagation()
+      lockRate()
+      return
+    }
+
     if (e.pointerType === 'mouse' && e.button === 2) {
       e.preventDefault()
+      lockedPointerPending = false
       clearPillTimer()
       activePointer = e.pointerId
       pressed = true
@@ -330,13 +393,15 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
       holdSource = 'right'
       holdFromX = e.clientX
       restoreRate = v.playbackRate || 1
+      rateBase = restoreRate
       lastHoldRate = 0
       holdDir = 'none'
-      putRate(getHoldRate(), true, 'right')
+      putRate(rateBase, true, 'right')
       return
     }
 
     if (e.button !== 0) return
+    lockedPointerPending = false
     gestureSeq += 1
     hwAdjustReady = false
     lastMoveEvent = null
@@ -355,9 +420,10 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
       if (!cur || cur.paused) return
       holding = true
       restoreRate = cur.playbackRate || 1
+      rateBase = getHoldRate()
       lastHoldRate = 0
       holdDir = 'none'
-      putRate(getHoldRate(), true, 'left')
+      putRate(rateBase, true, 'left')
     }, 350)
   }
 
@@ -387,7 +453,7 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
     lastMoveEvent = e
     if (rightHolding) {
       if (adjusting) return
-      putRate(getHoldRate() + (e.clientX - holdFromX) / 120, false, 'right')
+      putRate(rateBase + (e.clientX - holdFromX) / RATE_DRAG_PX, false, 'right')
       return
     }
     if (adjusting) {
@@ -398,8 +464,7 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
       return
     }
     if (holding) {
-      // 每 120px 差 1 倍速：从 2× 往右 360px 到 5×，往左 230px 到 0.1×
-      putRate(getHoldRate() + (e.clientX - holdFromX) / 120, false, holdSource)
+      putRate(rateBase + (e.clientX - holdFromX) / RATE_DRAG_PX, false, holdSource)
       return
     }
     const dx = e.clientX - startX
@@ -440,6 +505,14 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
   const endHold = (e?: PointerEvent): void => {
     if (e && activePointer !== null && e.pointerId !== activePointer) return
     window.clearTimeout(holdTimer)
+    if (lockedPointerPending) {
+      lockedPointerPending = false
+      swallowClick = true
+      window.setTimeout(() => {
+        swallowClick = false
+      }, 300)
+      return
+    }
     pressed = false
     activePointer = null
     const wasRight = rightHolding
@@ -470,42 +543,94 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
     }, 300)
   }
 
-  /** 捕获阶段把长按尾巴的那个 click 拦掉，别让它冒到 Artplayer 的「点击暂停」上 */
+  /** 捕获阶段拦住手势尾巴的点击：右键调速中左键点击直接锁定倍率，避免冒到 Artplayer 触发暂停 */
   const clickGuard = (e: MouseEvent): void => {
+    if (e.button === 0 && rightHolding) {
+      e.stopPropagation()
+      e.preventDefault()
+      lockRate()
+      return
+    }
     if (!swallowClick) return
     e.stopPropagation()
     e.preventDefault()
   }
 
+  /** 鼠标和弦按键不一定派发第二个 pointerdown，用 mousedown 捕获兜底锁定倍率 */
+  const onMouseDownCapture = (e: MouseEvent): void => {
+    if (isIgnored(e.target)) return
+    const lockingLeft = e.button === 0 && rightHolding
+    const lockingRight = e.button === 2 && holding && holdSource === 'left'
+    if (lockingLeft || lockingRight) {
+      e.preventDefault()
+      e.stopPropagation()
+      lockRate()
+      return
+    }
+    if (Date.now() < rateLockGuardUntil && (e.button === 0 || e.button === 2)) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+
   const onWheel = (e: WheelEvent): void => {
     if (isIgnored(e.target)) return
-    if (!e.deltaY || Math.abs(e.deltaY) < 0.5) return
+    if (!e.deltaY || Math.abs(e.deltaY) < 0.01) return
     e.preventDefault()
-    const step = e.deltaY < 0 ? 5 : -5
-    if (e.ctrlKey) {
-      wheelAdjust('video', step)
-    } else if (e.shiftKey) {
+    const rect = stage.getBoundingClientRect()
+    const ratio = (e.clientX - rect.left) / Math.max(1, rect.width)
+    const kind: AdjustKind = e.ctrlKey
+      ? 'video'
+      : e.shiftKey
+        ? 'hw'
+        : ratio < 0.25
+          ? 'hw'
+          : ratio < 0.5
+            ? 'video'
+            : 'volume'
+    const delta = e.deltaMode === 1 ? e.deltaY * (100 / 3) : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY
+    if (kind !== wheelKind) {
+      wheelKind = kind
+      wheelAccum = 0
+    }
+    if (wheelAccumTimer) window.clearTimeout(wheelAccumTimer)
+    wheelAccumTimer = window.setTimeout(() => {
+      wheelAccum = 0
+      wheelKind = null
+      wheelAccumTimer = 0
+    }, 280)
+    // 向上滚增加、向下滚减少；普通滚轮一格约 100，正好走 1 个百分点
+    wheelAccum -= delta
+    const steps = Math.trunc(wheelAccum / 100)
+    if (!steps) return
+    wheelAccum -= steps * 100
+    if (kind === 'hw') {
       const now = Date.now()
       if (now > hwWheelActiveUntil) {
         hwWheelActiveUntil = now + 500
         hwWheelRefresh = refreshHw()
       }
       const ready = hwWheelRefresh
-      void ready.then(() => wheelAdjust('hw', step))
+      void ready.then(() => wheelAdjust('hw', steps))
     } else {
-      wheelAdjust('volume', step)
+      wheelAdjust(kind, steps)
     }
   }
 
-  /** 播放画面上右键只用于按住拖拽调速，不弹浏览器菜单 */
+  /** 播放画面上右键只用于按住拖拽调速，不弹浏览器菜单；左键长按调速中右键点击直接锁定倍率 */
   const onContextMenu = (e: MouseEvent): void => {
     if (isIgnored(e.target)) return
     e.preventDefault()
+    if (holding && holdSource === 'left') {
+      e.stopPropagation()
+      lockRate()
+    }
   }
 
   const onWindowBlur = (): void => endHold()
 
   stage.addEventListener('pointerdown', startHold)
+  stage.addEventListener('mousedown', onMouseDownCapture, true)
   window.addEventListener('pointermove', moveHold)
   window.addEventListener('pointerup', endHold)
   window.addEventListener('pointercancel', endHold)
@@ -516,8 +641,11 @@ export function attachPlayerGestures(opts: AttachPlayerGesturesOptions): () => v
 
   return () => {
     window.clearTimeout(holdTimer)
+    if (wheelAccumTimer) window.clearTimeout(wheelAccumTimer)
+    if (zoneHideTimer) window.clearTimeout(zoneHideTimer)
     clearPillTimer()
     stage.removeEventListener('pointerdown', startHold)
+    stage.removeEventListener('mousedown', onMouseDownCapture, true)
     window.removeEventListener('pointermove', moveHold)
     window.removeEventListener('pointerup', endHold)
     window.removeEventListener('pointercancel', endHold)

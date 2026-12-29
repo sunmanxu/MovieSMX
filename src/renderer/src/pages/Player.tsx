@@ -1717,7 +1717,7 @@ export function Player(): JSX.Element {
       art.on('video:pause', unmarkPlaying)
       armWatchdog()
 
-      /* 播放画面快捷操作：滚轮调音量/亮度、右键拖动调速、长按加速、上下拖亮度/音量，统一走共享模块 */
+      /* 播放画面快捷操作：滚轮分区调亮度/音量、右键拖动调速（左键固定）、长按调速（右键固定）、上下拖亮度/音量，统一走共享模块 */
       const detachGestures = attachPlayerGestures({
         art,
         stage,
