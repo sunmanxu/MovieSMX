@@ -16,7 +16,6 @@ import {
 import type { CatFilter } from '@shared/catfilter'
 import { isAdult } from '@shared/adult'
 import { curatedRank } from '@shared/curated'
-import { K4_SORT_OPTIONS } from '@shared/k4'
 import type { K4Sort } from '@shared/k4'
 import { VodCard } from '@/components/VodCard'
 import { TodayHero } from '@/components/TodayHero'
@@ -95,6 +94,24 @@ function hashKey(s: string, seed: number): number {
 }
 
 const LAST_KEY = 'moviesmx.cat'
+const ONLY4K_KEY = 'moviesmx.cat.only4k'
+
+function readOnly4k(urlCat: string | null): boolean {
+  if (urlCat === '4k') return true
+  try {
+    return localStorage.getItem(ONLY4K_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveOnly4k(next: boolean): void {
+  try {
+    localStorage.setItem(ONLY4K_KEY, next ? '1' : '0')
+  } catch {
+    /* 存不了就只在本次会话生效 */
+  }
+}
 
 interface FeedEntry {
   items: Vod[]
@@ -255,8 +272,8 @@ export function Categories(): JSX.Element {
   const filterCat = isFilterCat(cat) ? cat : null
   const [filter, setFilter] = useState<CatFilter>(() => ({ ...EMPTY_CAT_FILTER }))
   const [filterOpen, setFilterOpen] = useState(false)
-  // 4K 从独立分区改成过滤器开关：开着时当前分类只显示 4K 片源
-  const [only4k, setOnly4k] = useState<boolean>(() => searchParams.get('cat') === '4k')
+  // 4K 从独立分区改成过滤器开关：开着时当前分类只显示 4K 片源；记在本机，进详情再返回/重启都保持
+  const [only4k, setOnly4k] = useState<boolean>(() => readOnly4k(searchParams.get('cat')))
   // 分类排序：默认混合 / 最新（年份、更新时间从新到旧），作用于电影/剧集/综艺/动漫/纪录片
   const [catSort, setCatSort] = useState<K4Sort>('default')
   const [ipMenu, setIpMenu] = useState<{ x: number; y: number; kind: 'marvel' | 'dc' } | null>(null)
@@ -280,9 +297,11 @@ export function Categories(): JSX.Element {
     }
   }, [ipMenu])
   const filterRef = useRef<CatFilter>({ ...EMPTY_CAT_FILTER })
-  const only4kRef = useRef<boolean>(searchParams.get('cat') === '4k')
+  const only4kRef = useRef<boolean>(readOnly4k(searchParams.get('cat')))
   const catSortRef = useRef<K4Sort>('default')
   const filterWrapRef = useRef<HTMLDivElement>(null)
+  const filterBtnRef = useRef<HTMLButtonElement>(null)
+  const [filterPopPos, setFilterPopPos] = useState<{ left: number; top: number; width: number } | null>(null)
   const filterCount = filterCat ? catFilterCount(filter) : 0
   const filterOn = !!filterCat && catFilterActive(filter)
   const filterSummary = filterCat ? catFilterSummary(filterCat, filter) : []
@@ -526,6 +545,7 @@ export function Categories(): JSX.Element {
   const applyOnly4k = (next: boolean): void => {
     if (next === only4kRef.current) return
     only4kRef.current = next
+    saveOnly4k(next)
     setOnly4k(next)
     if (isIp(cat) || cat === 'ethics') {
       if (next) selectCat('picks')
@@ -543,7 +563,10 @@ export function Categories(): JSX.Element {
     if (!filterOpen) return
     const onDown = (e: PointerEvent): void => {
       const wrap = filterWrapRef.current
-      if (wrap && e.target instanceof Node && !wrap.contains(e.target)) setFilterOpen(false)
+      const pop = document.querySelector('.cf-pop')
+      if (wrap && e.target instanceof Node && !wrap.contains(e.target) && !(pop && pop.contains(e.target))) {
+        setFilterOpen(false)
+      }
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') setFilterOpen(false)
@@ -555,6 +578,30 @@ export function Categories(): JSX.Element {
       window.removeEventListener('keydown', onKey)
     }
   }, [filterOpen])
+
+  /* 筛选浮窗固定到视口内：窄窗口下按钮靠右，继续按 right:-90 会把浮窗顶出屏幕左侧 */
+  useLayoutEffect(() => {
+    if (!filterOpen) {
+      setFilterPopPos(null)
+      return
+    }
+    const sync = (): void => {
+      const btn = filterBtnRef.current
+      if (!btn) return
+      const r = btn.getBoundingClientRect()
+      const vw = window.innerWidth
+      const width = Math.min(640, Math.max(280, vw - 32))
+      const left = Math.max(16, Math.min(r.right + 90 - width, vw - 16 - width))
+      setFilterPopPos({ left: Math.round(left), top: Math.round(r.bottom + 10), width })
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+    }
+  }, [filterOpen, cat, filterCat])
 
   // 换分类：有内存缓存就直接铺上（不闪骨架），没有才清空等新的一页
   useEffect(() => {
@@ -802,11 +849,7 @@ export function Categories(): JSX.Element {
       ethicsClickRef.current.n = 0
     }
     if (key !== cat) {
-      // 4K 过滤只服务于精选/电影/剧集/综艺/动漫/纪录片；切到漫威/DC/伦理页自动退出 4K 过滤
-      if ((isIp(key) || key === 'ethics') && only4kRef.current) {
-        only4kRef.current = false
-        setOnly4k(false)
-      }
+      // 4K 开关常驻：漫威 / DC / 伦理页本身不套 4K 过滤，但不再顺手把开关清掉，回到分类仍保持原状态
       selectCat(key)
     }
   }
@@ -872,18 +915,15 @@ export function Categories(): JSX.Element {
           {extraChips.map(renderChip)}
           {isFilterCat(cat) ? (
             <div className="chip-sort" role="group" aria-label="排序">
-              {K4_SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  className={`chip-sort-btn${catSort === opt.key ? ' on' : ''}`}
-                  aria-pressed={catSort === opt.key}
-                  title={opt.title}
-                  onClick={() => applySort(opt.key)}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              <button
+                type="button"
+                className={`chip-sort-btn${catSort === 'newest' ? ' on' : ''}`}
+                aria-pressed={catSort === 'newest'}
+                title={catSort === 'newest' ? '最新排序已开启，再点一下恢复默认混合排序' : '按年份和更新时间从新到旧'}
+                onClick={() => applySort(catSort === 'newest' ? 'default' : 'newest')}
+              >
+                最新
+              </button>
             </div>
           ) : null}
         </div>
@@ -939,6 +979,7 @@ export function Categories(): JSX.Element {
               {filterCat ? (
                 <div className="cf-wrap" ref={filterWrapRef}>
                   <button
+                    ref={filterBtnRef}
                     type="button"
                     className={`btn btn-sm cf-btn${filterCount ? ' has-on' : ''}`}
                     title={filterCount ? `筛选：${filterSummary.join(' / ')}` : '筛选年份、地区、类型'}
@@ -950,7 +991,22 @@ export function Categories(): JSX.Element {
                     {filterCount ? <span className="cf-badge">{filterCount}</span> : null}
                   </button>
                   {filterOpen ? (
-                    <div className="cf-pop" role="dialog" aria-label="筛选条件">
+                    <div
+                      className="cf-pop"
+                      role="dialog"
+                      aria-label="筛选条件"
+                      style={
+                        filterPopPos
+                          ? {
+                              position: 'fixed',
+                              left: filterPopPos.left,
+                              top: filterPopPos.top,
+                              width: filterPopPos.width,
+                              right: 'auto'
+                            }
+                          : undefined
+                      }
+                    >
                       <div className="cf-head">
                         <span className="cf-title">筛选</span>
                         <span className="cf-sub">

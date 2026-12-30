@@ -28,8 +28,13 @@ files:
   - '!build/spider-runtime/**'
   - '!build/py-runtime/**'
   - '!build/python-host.py'
+  # 渲染层已由 Vite 打进 out/renderer，这两个大包只在浏览器端用，别在 asar 里再带一份源码
+  - '!node_modules/hls.js/**'
+  - '!node_modules/artplayer/**'
 
 asar: true
+# 压缩级别调到最高，安装包和 zip 同内容下更小
+compression: maximum
 
 # 托盘图标要能直接读到，打包时单独放一份
 extraResources:
@@ -40,8 +45,18 @@ extraResources:
   - from: build/tray-32.png
     to: tray-32.png
   # 弹幕服务随包带走，别的电脑装完直接有弹幕
+  # 瘦身：不再带 83MB 的独立 node.exe（改用 App 自身 ELECTRON_RUN_AS_NODE 启动），
+  # 同时裁掉弹幕服务纯内存模式用不到的数据库/重复构建产物和测试
   - from: build/danmu
     to: danmu
+    filter:
+      - '**/*'
+      - '!_runtime/**'
+      - '!danmu-api/node_modules/@electric-sql/**'
+      - '!danmu-api/node_modules/drizzle-orm/**'
+      - '!danmu-api/node_modules/opencc-js/dist/umd/**'
+      - '!danmu-api/node_modules/opencc-js/dist/esm/**'
+      - '!danmu-api/danmu_api/tests/**'
   # 漫威 / DC 的海报（约 3.6MB）：这两个分类片子基本不变，带上就永远不缺图
   - from: build/ipcovers
     to: ipcovers

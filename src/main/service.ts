@@ -970,6 +970,16 @@ export async function addSub(url: string, name?: string): Promise<Subscription> 
     syncedAt: stamp,
     sourceType: loaded.sourceType
   }
+  // 重新添加同一个远程订阅时清掉旧墓碑，避免同步时被当成已删除源
+  if (/^https?:\/\//i.test(clean)) {
+    const k = subUrlKey(clean)
+    subTombStore.update((t) => {
+      if (!(k in t)) return t
+      const next = { ...t }
+      delete next[k]
+      return next
+    })
+  }
   subStore.update((list) => [...list, sub])
   return sub
 }
@@ -1328,7 +1338,7 @@ export async function resolveRuntimePlay(
   siteId: string,
   flag: string,
   id: string
-): Promise<{ url: string; parse: number; kind: Site['kind'] }> {
+): Promise<{ url: string; parse: number; kind: Site['kind']; headers?: Record<string, string> }> {
   const site = usableSite(siteId)
   if (!site) throw new Error('片源不存在或已停用')
   if (!isRuntimeKind(site.kind)) throw new Error('这个片源不需要运行时解析')
@@ -2912,8 +2922,13 @@ export async function curatedMixPicks(n = 24, salt = 0, only4k = false): Promise
   const slot = Math.floor(Date.now() / (10 * 60_000))
   const seed = slot * 37 + salt * 911
   const key = `mix:${only4k ? '4k:' : ''}${n}:${seed}`
+  const activeIds = new Set(activeSites().map((s) => s.id))
+  const alive = (list: Vod[]): Vod[] => list.filter((v) => v && activeIds.has(v.siteId))
   const hit = mixCache.get(key)
-  if (hit && Date.now() - hit.at < MIX_TTL) return hit.data
+  if (hit && Date.now() - hit.at < MIX_TTL) {
+    const list = alive(hit.data)
+    if (list.length) return list.slice(0, n)
+  }
   const running = mixInflight.get(key)
   if (running) return running
 
@@ -2927,8 +2942,9 @@ export async function curatedMixPicks(n = 24, salt = 0, only4k = false): Promise
     if (!mixRefreshing && salt === 0) {
       const disk = readMixDisk()
       const age = disk ? Date.now() - disk.at : Infinity
-      if (disk && age < 12 * 3600_000 && disk.data.length >= Math.min(n, 12)) {
-        mixCache.set(key, { at: disk.at, data: disk.data })
+      const cachedData = disk ? alive(disk.data) : []
+      if (disk && age < 12 * 3600_000 && cachedData.length >= Math.min(n, 12)) {
+        mixCache.set(key, { at: disk.at, data: cachedData })
         if (age > 20 * 60_000) {
           mixRefreshing = true
           setTimeout(() => {
@@ -2939,8 +2955,15 @@ export async function curatedMixPicks(n = 24, salt = 0, only4k = false): Promise
               })
           }, 400)
         }
-        return disk.data.slice(0, n)
+        return cachedData.slice(0, n)
       }
+    }
+    // 再从各分类现成的片池里混排一屏（比逐个片名去搜快得多，Python 源少时也稳定）
+    const feedMix = await buildFeedMix(n, salt)
+    if (feedMix.length >= Math.min(n, 12)) {
+      mixCache.set(key, { at: Date.now(), data: feedMix })
+      if (salt === 0) writeMixDisk(feedMix)
+      return feedMix
     }
     return buildMix(n, salt, key)
   })()
@@ -2952,9 +2975,47 @@ export async function curatedMixPicks(n = 24, salt = 0, only4k = false): Promise
   }
 }
 
+async function buildFeedMix(n: number, salt: number): Promise<Vod[]> {
+  const buckets: CatKey[] = ['movie', 'tv', 'anime', 'show', 'doc']
+  const results = await Promise.all(
+    buckets.map(async (b) => {
+      try {
+        return await categoryFeed(b, 0)
+      } catch {
+        return { items: [] as Vod[], hasMore: false }
+      }
+    })
+  )
+  const seen = new Set<string>()
+  const all: Vod[] = []
+  for (const res of results) {
+    for (const v of res.items) {
+      if (!v.pic || isAdult(v)) continue
+      const ik = `${v.siteId}-${v.vodId}`
+      if (seen.has(ik)) continue
+      seen.add(ik)
+      all.push(v)
+    }
+  }
+  if (!all.length) return []
+  const curated: Vod[] = []
+  const rest: Vod[] = []
+  for (const v of all) {
+    if (curatedRank(v.name) >= 0) curated.push(v)
+    else rest.push(v)
+  }
+  curated.sort((a, b) => curatedRank(a.name) - curatedRank(b.name))
+  const seed = Math.floor(Date.now() / (10 * 60_000)) * 37 + salt * 911
+  // 口碑片也按这批的 seed 重新抽，否则片池里名作超过 30 部时点「换一批」会一直卡在同一屏
+  return [...shuffled(curated, seed), ...shuffled(rest, seed)].slice(0, n)
+}
+
 async function buildMix(n: number, salt: number, key: string): Promise<Vod[]> {
-  const sites = activeSites().slice(0, 6)
-  if (!sites.length) return []
+  const allSites = activeSites()
+  if (!allSites.length) return []
+  // 跳过以 _ / . 开头的工具型或临时脚本站，避免它们排在订阅最前面时永远搜不到片
+  const contentSites = allSites.filter((s) => !/^[_.]/.test((s.name || '').trim()))
+  const sites = (contentSites.length ? contentSites : allSites).slice(0, 6)
   const slot = Math.floor(Date.now() / (10 * 60_000))
   const seed = slot * 37 + salt * 911
 
@@ -2967,7 +3028,11 @@ async function buildMix(n: number, salt: number, key: string): Promise<Vod[]> {
     for (const site of useSites) {
       if (dead.has(site.id)) continue
       try {
-        const list = await searchSiteAny(site, name, 4000)
+        // Python 源的 search 内部最小超时是 45 秒，这里自己掐一道，避免一个卡死的源拖住整面名作墙
+        const list = await Promise.race([
+          searchSiteAny(site, name, 4000),
+          new Promise<Vod[]>((_, reject) => setTimeout(() => reject(new Error('search timeout')), 8000))
+        ])
         const ok = list.filter((v) => v.pic && !isAdult(v))
         const got =
           ok.find((v) => nameKey(v.name) === nameKey(name)) ?? ok.find((v) => nameHit(v.name, name))

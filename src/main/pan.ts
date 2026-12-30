@@ -1,4 +1,4 @@
-import { protocol } from 'electron'
+import { net, protocol } from 'electron'
 import {
   createCipheriv,
   createHash,
@@ -63,10 +63,12 @@ interface QrSession {
   gid?: string
   sign?: string
   jar?: CookieJar
-  /* 夸克 / 115 */
+  /* 夸克 / 115 / 阿里云盘 */
   uid?: string
   time?: number
   qrToken?: string
+  /* 阿里云盘 */
+  aliData?: Record<string, string>
 }
 
 const SCHEME = 'mxpan'
@@ -84,16 +86,18 @@ const qrSessions = new Map<string, QrSession>()
 const dlinkCache = new Map<string, { url: string; at: number }>()
 const quarkDlinkCache = new Map<string, { url: string; at: number }>()
 const p115DlinkCache = new Map<string, { url: string; at: number }>()
+const aliyunDlinkCache = new Map<string, { url: string; at: number }>()
 const dirIdCache = new Map<string, string>()
 let cachedBdstoken = ''
 
 function asProvider(v: unknown): PanProvider {
-  return v === 'quark' || v === '115' ? v : 'baidu'
+  return v === 'quark' || v === '115' || v === 'aliyun' ? v : 'baidu'
 }
 
 function providerLabel(provider: PanProvider): string {
   if (provider === 'quark') return '夸克网盘'
   if (provider === '115') return '115 网盘'
+  if (provider === 'aliyun') return '阿里云盘'
   return '百度网盘'
 }
 
@@ -321,8 +325,10 @@ function clearAuth(provider: PanProvider = 'baidu'): void {
     cachedBdstoken = ''
   } else if (provider === 'quark') {
     quarkDlinkCache.clear()
-  } else {
+  } else if (provider === '115') {
     p115DlinkCache.clear()
+  } else {
+    aliyunDlinkCache.clear()
   }
   store.update((cur) => {
     const accounts = { ...(cur.accounts ?? {}) }
@@ -808,11 +814,13 @@ async function baiduList(dirInput = ''): Promise<PanBrowseResult> {
   return { ok: false, entries: [], error: webTry.error || appTry.error || '读取百度网盘目录失败' }
 }
 
-/* ------------------------------------------------------------ 夸克网盘 / 115 网盘 */
+/* ------------------------------------------------------------ 夸克网盘 / 115 网盘 / 阿里云盘 */
 
 const UA_QUARK =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/3.24.0 Chrome/112.0.5615.165 Electron/24.1.3.8 Safari/537.36 Channel/pckk_information_ch'
 const UA_115 = 'Mozilla/5.0 115Browser/27.0.3.7'
+const UA_ALIYUN =
+  'AliApp(AYSD/5.8.0) com.alicloud.databox/37029260 Channel/36176927979800@rimet_android_5.8.0 language/zh-CN /Android Mobile/Xiaomi Redmi'
 const QUARK_VERSION = '3.24.0'
 const QUARK_ORIGIN = 'https://pan.quark.cn'
 const QUARK_DRIVE = 'https://drive-pc.quark.cn'
@@ -1785,12 +1793,596 @@ async function resolveP115Download(pickCode: string, force = false): Promise<str
   return url
 }
 
+/* ---- 阿里云盘 ---- */
+
+const ALI_API = 'https://api.aliyundrive.com'
+const ALI_PASSPORT = 'https://passport.aliyundrive.com'
+const ALI_REFERER = 'https://www.aliyundrive.com/'
+const ALI_X_PUBLIC_KEY =
+  '04d9d2319e0480c840efeeb75751b86d0db0c5b9e72c6260a1d846958adceaf9dee789cab7472741d23aafc1a9c591f72e7ee77578656e6c8588098dea1488ac2a'
+const ALI_X_SIGNATURE =
+  'f4b7bed5d8524a04051bd2da876dd79afe922b8205226d65855d02b267422adb1e0d8a816b021eaf5c36d101892180f79df655c5712b348c2a540ca136e6b22001'
+
+function aliyunHasLogin(jar: CookieJar): boolean {
+  return Boolean(jar.refreshToken || jar.accessToken)
+}
+
+function aliyunApiHeaders(jar: CookieJar, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    'User-Agent': UA_ALIYUN,
+    Referer: ALI_REFERER,
+    Origin: 'https://www.aliyundrive.com',
+    'x-canary': 'client=Android,app=adrive,version=v5.8.0',
+    'x-device-id': jar.deviceId || '',
+    'x-signature': ALI_X_SIGNATURE,
+    ...(jar.accessToken ? { Authorization: `Bearer ${jar.accessToken}` } : {}),
+    ...extra
+  }
+}
+
+async function aliyunFetchJson(
+  url: string,
+  opts: {
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+    jar?: CookieJar
+    timeout?: number
+    redirect?: 'follow' | 'manual'
+  } = {},
+  retries = 1
+): Promise<{ res: Response; text: string; data: Record<string, unknown> }> {
+  let last: unknown
+  for (let i = 0; i <= retries; i += 1) {
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), opts.timeout ?? 15000)
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) }
+    if (opts.jar) {
+      const ck = cookieHeader(opts.jar)
+      if (ck) headers.Cookie = ck
+    }
+    try {
+      const res = await net.fetch(url, {
+        method: opts.method ?? 'GET',
+        headers,
+        body: opts.body,
+        redirect: opts.redirect ?? 'follow',
+        signal: ac.signal
+      })
+      if (opts.jar) absorbCookies(res, opts.jar)
+      const text = await res.text()
+      return { res, text, data: parseJsonLoose(text) }
+    } catch (e) {
+      last = e
+      if (i < retries) await new Promise((r) => setTimeout(r, 600))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  throw last
+}
+
+function aliyunApplyToken(
+  jar: CookieJar,
+  data: Record<string, unknown>,
+  fallback: {
+    refreshToken?: string
+    userName?: string
+    avatar?: string
+    userId?: string
+    driveId?: string
+  } = {}
+): CookieJar {
+  const pick = (a: string, b: string): string => String(data[a] ?? data[b] ?? '').trim()
+  const accessToken = pick('access_token', 'accessToken') || jar.accessToken || ''
+  const refreshToken = pick('refresh_token', 'refreshToken') || fallback.refreshToken || jar.refreshToken || ''
+  const driveId = pick('default_drive_id', 'defaultDriveId') || fallback.driveId || jar.driveId || ''
+  const userId = pick('user_id', 'userId') || fallback.userId || jar.userId || ''
+  const userName =
+    pick('nick_name', 'nickName') ||
+    pick('user_name', 'userName') ||
+    fallback.userName ||
+    jar.userName ||
+    ''
+  const avatar = pick('avatar', 'avatar') || fallback.avatar || jar.avatar || ''
+  const next: CookieJar = {
+    ...jar,
+    accessToken,
+    refreshToken,
+    driveId,
+    userId,
+    userName,
+    avatar,
+    deviceId: jar.deviceId || randomUUID().replace(/-/g, '')
+  }
+  saveJar('aliyun', next)
+  if (userName || avatar || userId) {
+    patchAccount('aliyun', {
+      userName: userName || undefined,
+      avatar: avatar || undefined,
+      uk: userId || undefined
+    })
+  }
+  return next
+}
+
+async function aliyunRefreshToken(
+  refreshToken: string,
+  fallback: {
+    userName?: string
+    avatar?: string
+    userId?: string
+    driveId?: string
+  } = {}
+): Promise<CookieJar> {
+  if (!refreshToken) throw new Error('阿里云盘登录凭证为空，请重新扫码登录')
+  const { res, data } = await aliyunFetchJson(`${ALI_API}/v2/account/token`, {
+    method: 'POST',
+    headers: {
+      'User-Agent': UA_WEB,
+      Referer: ALI_REFERER,
+      Origin: 'https://www.aliyundrive.com',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+    timeout: 15000
+  })
+  const accessToken = String(data.access_token ?? data.accessToken ?? '').trim()
+  if (res.status >= 400 || !accessToken) {
+    throw new Error(
+      String(data.message ?? data.error_description ?? '').trim() || '刷新阿里云盘登录凭证失败'
+    )
+  }
+  return aliyunApplyToken(loadJar('aliyun'), data, { ...fallback, refreshToken })
+}
+
+async function aliyunCreateSession(jar: CookieJar): Promise<void> {
+  if (!jar.accessToken) return
+  await aliyunFetchJson(`${ALI_API}/users/v1/users/device/create_session`, {
+    method: 'POST',
+    headers: aliyunApiHeaders(jar, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      deviceName: 'MovieSMX',
+      modelName: 'Windows',
+      pubKey: ALI_X_PUBLIC_KEY
+    }),
+    timeout: 15000
+  })
+}
+
+async function aliyunApi(
+  path: string,
+  body: Record<string, unknown>,
+  timeout = 20000
+): Promise<Record<string, unknown>> {
+  let jar = loadJar('aliyun')
+  if (!jar.accessToken) {
+    if (!jar.refreshToken) throw new Error('请先扫码登录阿里云盘')
+    try {
+      jar = await aliyunRefreshToken(jar.refreshToken)
+    } catch {
+      clearAuth('aliyun')
+      throw new Error('阿里云盘登录已失效，请重新扫码登录')
+    }
+  }
+  let refreshed = false
+  let sessionTried = false
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { res, data } = await aliyunFetchJson(`${ALI_API}${path}`, {
+      method: 'POST',
+      headers: aliyunApiHeaders(jar, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body ?? {}),
+      timeout
+    })
+    const code = String(data.code ?? '').trim()
+    const msg = String(data.message ?? data.msg ?? '').trim()
+    if (code === 'AccessTokenInvalid' || (res.status === 401 && !/device/i.test(msg))) {
+      if (refreshed || !jar.refreshToken) {
+        clearAuth('aliyun')
+        throw new Error('阿里云盘登录已失效，请重新扫码登录')
+      }
+      try {
+        jar = await aliyunRefreshToken(jar.refreshToken)
+        refreshed = true
+        continue
+      } catch {
+        clearAuth('aliyun')
+        throw new Error('阿里云盘登录已失效，请重新扫码登录')
+      }
+    }
+    if (
+      code === 'DeviceSessionSignatureInvalid' ||
+      code === 'UserDeviceOffline' ||
+      /not found device info/i.test(msg)
+    ) {
+      if (sessionTried) throw new Error(msg || '阿里云盘设备会话异常，请退出登录后重试')
+      sessionTried = true
+      await aliyunCreateSession(jar)
+      continue
+    }
+    if (res.status >= 400 || code) {
+      throw new Error(msg || `阿里云盘请求失败（${res.status}）`)
+    }
+    return data
+  }
+  throw new Error('阿里云盘请求失败，请稍后重试')
+}
+
+async function aliyunRefreshAccount(jarOverride?: CookieJar): Promise<PanAccount> {
+  const jar = jarOverride ?? loadJar('aliyun')
+  if (!aliyunHasLogin(jar)) return { loggedIn: false }
+  try {
+    const raw = await aliyunApi('/v2/user/get', {})
+    const info =
+      raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+        ? (raw.data as Record<string, unknown>)
+        : raw
+    let quotaUsed: number | undefined
+    let quotaTotal: number | undefined
+    try {
+      const cap = await aliyunApi('/adrive/v1/user/driveCapacityDetails', {})
+      const c =
+        cap.data && typeof cap.data === 'object' && !Array.isArray(cap.data)
+          ? (cap.data as Record<string, unknown>)
+          : cap
+      quotaUsed = num(c.drive_used_size ?? c.driveUsedSize)
+      quotaTotal = num(c.drive_total_size ?? c.driveTotalSize)
+    } catch {
+      /* 容量信息可选 */
+    }
+    const prev = accountRecord('aliyun')
+    const userName =
+      String(info.nick_name ?? info.nickName ?? info.user_name ?? info.userName ?? '').trim() ||
+      prev.userName ||
+      '阿里云盘用户'
+    const avatar = String(info.avatar ?? '').trim()
+    const uk = String(info.user_id ?? info.userId ?? prev.uk ?? '').trim()
+    const driveId = String(info.default_drive_id ?? info.defaultDriveId ?? '').trim()
+    patchAccount('aliyun', {
+      userName,
+      avatar: avatar || prev.avatar,
+      uk: uk || prev.uk,
+      quotaUsed,
+      quotaTotal
+    })
+    const latest = loadJar('aliyun')
+    const next: CookieJar = {
+      ...latest,
+      userId: latest.userId || uk,
+      driveId: latest.driveId || driveId
+    }
+    if (next.userId !== latest.userId || next.driveId !== latest.driveId) {
+      saveJar('aliyun', next)
+    }
+    return {
+      loggedIn: true,
+      provider: 'aliyun',
+      userName,
+      avatar: avatar || prev.avatar,
+      uk: uk || prev.uk,
+      quotaUsed,
+      quotaTotal
+    }
+  } catch (e) {
+    const msg = (e as Error)?.message || ''
+    if (/登录已失效/.test(msg)) {
+      clearAuth('aliyun')
+      return { loggedIn: false }
+    }
+    const prev = accountRecord('aliyun')
+    return { ...accountFromStore('aliyun'), userName: prev.userName || '阿里云盘用户' }
+  }
+}
+
+async function aliyunStatus(): Promise<PanAccount> {
+  const jar = loadJar('aliyun')
+  if (!aliyunHasLogin(jar)) return { loggedIn: false }
+  const cur = accountRecord('aliyun')
+  if (cur.userName) return accountFromStore('aliyun')
+  return aliyunRefreshAccount(jar)
+}
+
+async function aliyunQrStart(): Promise<PanQrStart> {
+  try {
+    const jar: CookieJar = {}
+    const headers = {
+      'User-Agent': UA_WEB,
+      Referer: ALI_REFERER,
+      Origin: 'https://www.aliyundrive.com'
+    }
+    const { data } = await aliyunFetchJson(
+      `${ALI_PASSPORT}/newlogin/qrcode/generate.do?${new URLSearchParams({ appName: 'aliyun_drive' })}`,
+      { headers, jar, timeout: 15000 }
+    )
+    const content =
+      data.content && typeof data.content === 'object' && !Array.isArray(data.content)
+        ? (data.content as Record<string, unknown>)
+        : {}
+    const d =
+      content.data && typeof content.data === 'object' && !Array.isArray(content.data)
+        ? (content.data as Record<string, unknown>)
+        : {}
+    const codeContent = String(d.codeContent ?? '').trim()
+    const ck = String(d.ck ?? '').trim()
+    if (!codeContent || d.t === undefined || !ck) {
+      return { ok: false, error: String(data.message ?? '').trim() || '生成阿里云盘登录二维码失败' }
+    }
+    const form: Record<string, string> = {}
+    for (const [k, v] of Object.entries(d)) {
+      if (v !== undefined && v !== null) form[k] = String(v)
+    }
+    const token = newQrKey('ali')
+    qrSessions.set(token, { provider: 'aliyun', aliData: form, jar, createdAt: Date.now() })
+    return { ok: true, token, qr: qrDataUrl(codeContent) }
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message || '网络异常，无法获取阿里云盘二维码' }
+  }
+}
+
+function decodeAliyunBizExt(raw: string): string {
+  const buf = Buffer.from(raw, 'base64')
+  const utf8 = buf.toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  try {
+    return new TextDecoder('gb18030').decode(buf)
+  } catch {
+    return utf8
+  }
+}
+
+async function aliyunQrPoll(session: QrSession): Promise<PanQrPoll> {
+  const jar = session.jar ?? {}
+  const headers = {
+    'User-Agent': UA_WEB,
+    Referer: ALI_REFERER,
+    Origin: 'https://www.aliyundrive.com',
+    'Content-Type': 'application/x-www-form-urlencoded'
+  }
+  const { data } = await aliyunFetchJson(
+    `${ALI_PASSPORT}/newlogin/qrcode/query.do?${new URLSearchParams({ appName: 'aliyun_drive' })}`,
+    {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams(session.aliData ?? {}).toString(),
+      jar,
+      timeout: 12000
+    }
+  )
+  const content =
+    data.content && typeof data.content === 'object' && !Array.isArray(data.content)
+      ? (data.content as Record<string, unknown>)
+      : {}
+  const d =
+    content.data && typeof content.data === 'object' && !Array.isArray(content.data)
+      ? (content.data as Record<string, unknown>)
+      : {}
+  const status = String(d.qrCodeStatus ?? '').toUpperCase()
+  if (status === 'NEW') return { status: 'waiting' }
+  if (status === 'SCANED' || status === 'SCANNED') return { status: 'scanned' }
+  if (status === 'EXPIRED' || status === 'CANCELED') {
+    return { status: 'expired', error: '二维码已过期，请刷新' }
+  }
+  if (status !== 'CONFIRMED') return { status: 'waiting' }
+  const bizRaw = String(d.bizExt ?? '').trim()
+  if (!bizRaw) return { status: 'error', error: '阿里云盘登录返回信息为空，请刷新重试' }
+  let biz: Record<string, unknown> = {}
+  try {
+    const parsed = JSON.parse(decodeAliyunBizExt(bizRaw)) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      biz = parsed as Record<string, unknown>
+    }
+  } catch {
+    return { status: 'error', error: '阿里云盘登录信息解析失败，请刷新重试' }
+  }
+  const lrRaw = biz.pds_login_result
+  const lr =
+    lrRaw && typeof lrRaw === 'object' && !Array.isArray(lrRaw)
+      ? (lrRaw as Record<string, unknown>)
+      : biz
+  const refreshToken = String(lr.refreshToken ?? lr.refresh_token ?? biz.refreshToken ?? '').trim()
+  if (!refreshToken) return { status: 'error', error: '阿里云盘登录凭证为空，请刷新重试' }
+  const fallback = {
+    userName: String(lr.nickName ?? lr.nick_name ?? lr.userName ?? lr.user_name ?? '').trim(),
+    avatar: String(lr.avatar ?? '').trim(),
+    userId: String(lr.userId ?? lr.user_id ?? '').trim(),
+    driveId: String(
+      lr.defaultDriveId ?? lr.default_drive_id ?? lr.resourceDriveId ?? lr.resource_drive_id ?? ''
+    ).trim()
+  }
+  try {
+    const tokenJar = await aliyunRefreshToken(refreshToken, fallback)
+    if (fallback.userName || fallback.avatar || fallback.userId) {
+      patchAccount('aliyun', {
+        userName: fallback.userName || undefined,
+        avatar: fallback.avatar || undefined,
+        uk: fallback.userId || undefined
+      })
+    }
+    if (tokenJar) await aliyunRefreshAccount(tokenJar)
+  } catch (e) {
+    return {
+      status: 'error',
+      error: (e as Error)?.message || '阿里云盘登录换取凭证失败，请刷新重试'
+    }
+  }
+  return { status: 'confirmed', account: accountFromStore('aliyun') }
+}
+
+interface AliyunRawItem {
+  id: string
+  name: string
+  dir: boolean
+  size?: number
+  mtime?: number
+  thumb?: string
+}
+
+function aliyunRowToItem(raw: unknown): AliyunRawItem | null {
+  if (!raw || typeof raw !== 'object') return null
+  const it = raw as Record<string, unknown>
+  const id = String(it.file_id ?? it.fileId ?? '').trim()
+  const name = String(it.name ?? '').trim()
+  if (!id || !name) return null
+  const type = String(it.type ?? '').toLowerCase()
+  const isDir = type === 'folder' || String(it.category ?? '').toLowerCase() === 'folder'
+  let mtime: number | undefined
+  const t = it.updated_at ?? it.updatedAt
+  if (typeof t === 'string' && t.trim()) {
+    const parsed = Date.parse(t)
+    if (Number.isFinite(parsed)) mtime = parsed
+  } else {
+    const n = num(t)
+    if (n !== undefined) mtime = n < 1e12 ? n * 1000 : n
+  }
+  const thumb = String(it.thumbnail ?? it.thumb ?? '').trim()
+  return {
+    id,
+    name,
+    dir: isDir,
+    size: num(it.size),
+    mtime,
+    thumb: /^https?:\/\//i.test(thumb) ? thumb : undefined
+  }
+}
+
+async function fetchAliyunItems(parentId: string): Promise<AliyunRawItem[]> {
+  const jar = loadJar('aliyun')
+  if (!jar.driveId) throw new Error('阿里云盘缺少网盘 ID，请退出登录后重新扫码')
+  const items: AliyunRawItem[] = []
+  const seen = new Set<string>()
+  let marker = ''
+  for (let page = 0; page < 100; page += 1) {
+    const q = new URLSearchParams({
+      jsonmask:
+        'next_marker,items(name,file_id,drive_id,type,size,created_at,updated_at,category,file_extension,parent_file_id,mime_type,starred,thumbnail,url)'
+    })
+    const body: Record<string, unknown> = {
+      drive_id: jar.driveId,
+      parent_file_id: parentId || 'root',
+      limit: 200,
+      order_by: 'updated_at',
+      order_direction: 'DESC',
+      fields: '*',
+      image_thumbnail_process: 'image/resize,w_400/format,jpeg',
+      video_thumbnail_process: 'video/snapshot,t_0,f_jpg,ar_auto,w_800',
+      url_expire_sec: 14400
+    }
+    if (marker) body.marker = marker
+    const raw = await aliyunApi(`/adrive/v3/file/list?${q}`, body)
+    const payload =
+      raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+        ? (raw.data as Record<string, unknown>)
+        : raw
+    const list = Array.isArray(payload.items)
+      ? payload.items
+      : Array.isArray(raw.items)
+        ? raw.items
+        : []
+    let fresh = 0
+    for (const row of list) {
+      const item = aliyunRowToItem(row)
+      if (!item || seen.has(item.id)) continue
+      seen.add(item.id)
+      items.push(item)
+      fresh += 1
+    }
+    const nextMarker = String(payload.next_marker ?? raw.next_marker ?? '').trim()
+    if (!nextMarker || list.length === 0 || fresh === 0) break
+    marker = nextMarker
+  }
+  return items
+}
+
+async function resolveAliyunId(dir: string): Promise<string> {
+  if (dir === '/') return 'root'
+  const cached = dirIdCache.get(`aliyun:${dir}`)
+  if (cached) return cached
+  let parent = 'root'
+  let walk = ''
+  for (const seg of dir.split('/').filter(Boolean)) {
+    walk += `/${seg}`
+    const hitCached = dirIdCache.get(`aliyun:${walk}`)
+    if (hitCached) {
+      parent = hitCached
+      continue
+    }
+    const items = await fetchAliyunItems(parent)
+    const found = items.find((it) => it.dir && it.name === seg)
+    if (!found) throw new Error(`阿里云盘里找不到目录：${seg}`)
+    parent = found.id
+    dirIdCache.set(`aliyun:${walk}`, parent)
+  }
+  return parent
+}
+
+async function aliyunList(dirInput: string): Promise<PanBrowseResult> {
+  const dir = normalizeDir(dirInput)
+  const jar = loadJar('aliyun')
+  if (!aliyunHasLogin(jar)) return { ok: false, entries: [], error: '请先扫码登录阿里云盘' }
+  try {
+    const parentId = await resolveAliyunId(dir)
+    const items = await fetchAliyunItems(parentId)
+    const entries: PanEntry[] = []
+    for (const it of items) {
+      const itemPath = dir === '/' ? `/${it.name}` : `${dir}/${it.name}`
+      if (it.dir) {
+        entries.push({ id: it.id, name: it.name, type: 'folder', path: itemPath })
+        continue
+      }
+      if (!isVideoFile(it.name)) continue
+      entries.push({
+        id: it.id,
+        name: it.name,
+        type: 'video',
+        path: itemPath,
+        size: it.size,
+        mtime: it.mtime,
+        url: panStreamUrl('aliyun', it.id),
+        thumb: it.thumb ? panThumbUrlFor('aliyun', it.thumb) : undefined
+      })
+    }
+    return { ok: true, entries: sortEntries(entries), title: dir }
+  } catch (e) {
+    return {
+      ok: false,
+      entries: [],
+      error:
+        (e as Error)?.name === 'AbortError'
+          ? '读取阿里云盘目录超时'
+          : (e as Error)?.message || '读取阿里云盘目录失败'
+    }
+  }
+}
+
+async function resolveAliyunDownload(fileId: string, force = false): Promise<string> {
+  if (!fileId) throw new Error('阿里云盘文件 ID 为空')
+  const hit = aliyunDlinkCache.get(fileId)
+  if (!force && hit && Date.now() - hit.at < 2 * 60 * 60 * 1000) return hit.url
+  const jar = loadJar('aliyun')
+  if (!aliyunHasLogin(jar)) throw new Error('未登录阿里云盘')
+  if (!jar.driveId) throw new Error('阿里云盘缺少网盘 ID，请退出登录后重新扫码')
+  const raw = await aliyunApi('/v2/file/get_download_url', {
+    drive_id: jar.driveId,
+    file_id: fileId,
+    expire_sec: 14400
+  })
+  const payload =
+    raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : raw
+  const url = String(payload.url ?? raw.url ?? '').trim()
+  if (!/^https?:\/\//i.test(url)) throw new Error('阿里云盘没有返回可播放地址')
+  aliyunDlinkCache.set(fileId, { url, at: Date.now() })
+  return url
+}
+
 /* ---- 对外统一分发 ---- */
 
 export async function panStatus(providerInput?: string): Promise<PanAccount> {
   const provider = asProvider(providerInput)
   if (provider === 'quark') return quarkStatus()
   if (provider === '115') return p115Status()
+  if (provider === 'aliyun') return aliyunStatus()
   return baiduStatus()
 }
 
@@ -1798,6 +2390,7 @@ export async function panQrStart(providerInput?: string): Promise<PanQrStart> {
   const provider = asProvider(providerInput)
   if (provider === 'quark') return quarkQrStart()
   if (provider === '115') return p115QrStart()
+  if (provider === 'aliyun') return aliyunQrStart()
   return baiduQrStart()
 }
 
@@ -1824,6 +2417,13 @@ export async function panQrPoll(tokenInput: string): Promise<PanQrPoll> {
       }
       return result
     }
+    if (session.provider === 'aliyun') {
+      const result = await aliyunQrPoll(session)
+      if (result.status === 'confirmed' || result.status === 'expired' || result.status === 'error') {
+        qrSessions.delete(key)
+      }
+      return result
+    }
     return baiduQrPoll(key)
   } catch (e) {
     const name = (e as Error)?.name
@@ -1841,6 +2441,7 @@ export async function panList(providerInput?: string, dirInput = ''): Promise<Pa
   const provider = asProvider(providerInput)
   if (provider === 'quark') return quarkList(String(dirInput ?? ''))
   if (provider === '115') return p115List(String(dirInput ?? ''))
+  if (provider === 'aliyun') return aliyunList(String(dirInput ?? ''))
   return baiduList(String(dirInput ?? ''))
 }
 
@@ -1908,19 +2509,33 @@ async function fetchMedia(
   const jar = loadJar(provider)
   const ck = cookieHeader(jar)
   const agents =
-    provider === 'quark' ? [UA_QUARK, UA_WEB] : provider === '115' ? [UA_115, UA_MEDIA] : [UA_MEDIA, UA_NETDISK, UA_WEB]
+    provider === 'quark'
+      ? [UA_QUARK, UA_WEB]
+      : provider === '115'
+        ? [UA_115, UA_MEDIA]
+        : provider === 'aliyun'
+          ? [UA_WEB, UA_ALIYUN]
+          : [UA_MEDIA, UA_NETDISK, UA_WEB]
   const referer =
-    provider === 'quark' ? 'https://pan.quark.cn/' : provider === '115' ? 'https://115.com/' : 'https://pan.baidu.com/'
+    provider === 'quark'
+      ? 'https://pan.quark.cn/'
+      : provider === '115'
+        ? 'https://115.com/'
+        : provider === 'aliyun'
+          ? 'https://www.aliyundrive.com/'
+          : 'https://pan.baidu.com/'
   let last: Response | null = null
   for (let i = 0; i < agents.length; i += 1) {
     const headers: Record<string, string> = {
       'User-Agent': agents[i]!,
       Referer: referer
     }
-    if (provider !== 'baidu') headers.Origin = provider === 'quark' ? QUARK_ORIGIN : 'https://115.com'
+    if (provider === 'quark') headers.Origin = QUARK_ORIGIN
+    if (provider === '115') headers.Origin = 'https://115.com'
     if (range) headers.Range = range
-    if (ck) headers.Cookie = ck
-    const res = await fetch(url, { method, headers, redirect: 'follow', signal })
+    if (ck && provider !== 'aliyun') headers.Cookie = ck
+    const reqInit: RequestInit = { method, headers, redirect: 'follow', signal }
+    const res = provider === 'aliyun' ? await net.fetch(url, reqInit) : await fetch(url, reqInit)
     last = res
     if (res.ok || res.status === 206) return res
     const retryable = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410
@@ -1978,7 +2593,7 @@ export function installPanProtocol(): void {
       if (action === 'thumb') {
         let provider: PanProvider = 'baidu'
         let keyPart = key
-        const prefixed = key.match(/^(baidu|quark|115)\/(.+)$/)
+        const prefixed = key.match(/^(baidu|quark|115|aliyun)\/(.+)$/)
         if (prefixed) {
           provider = asProvider(prefixed[1])
           keyPart = prefixed[2]!
@@ -1992,19 +2607,27 @@ export function installPanProtocol(): void {
             ? [{ ua: UA_QUARK, ref: 'https://pan.quark.cn/' }]
             : provider === '115'
               ? [{ ua: UA_115, ref: 'https://115.com/' }]
-              : [
-                  { ua: UA_NETDISK, ref: 'https://yun.baidu.com/' },
-                  { ua: UA_MEDIA, ref: 'https://pan.baidu.com/' },
-                  { ua: UA_WEB, ref: 'https://pan.baidu.com/' }
-                ]
+              : provider === 'aliyun'
+                ? [
+                    { ua: UA_WEB, ref: 'https://www.aliyundrive.com/' },
+                    { ua: UA_ALIYUN, ref: 'https://www.aliyundrive.com/' }
+                  ]
+                : [
+                    { ua: UA_NETDISK, ref: 'https://yun.baidu.com/' },
+                    { ua: UA_MEDIA, ref: 'https://pan.baidu.com/' },
+                    { ua: UA_WEB, ref: 'https://pan.baidu.com/' }
+                  ]
         let res: Response | null = null
         for (let i = 0; i < variants.length; i += 1) {
           const headers: Record<string, string> = {
             'User-Agent': variants[i]!.ua,
             Referer: variants[i]!.ref
           }
-          if (ck) headers.Cookie = ck
-          const r = await fetch(target, { headers, redirect: 'follow' })
+          if (ck && provider !== 'aliyun') headers.Cookie = ck
+          const r =
+            provider === 'aliyun'
+              ? await net.fetch(target, { headers, redirect: 'follow' })
+              : await fetch(target, { headers, redirect: 'follow' })
           res = r
           if (r.ok) break
           if (i === variants.length - 1) break
@@ -2025,7 +2648,7 @@ export function installPanProtocol(): void {
       if (action !== 'stream') return new Response('not found', { status: 404 })
       let streamProvider: PanProvider = 'baidu'
       let streamKey = key
-      const streamPrefixed = key.match(/^(baidu|quark|115)\/(.+)$/)
+      const streamPrefixed = key.match(/^(baidu|quark|115|aliyun)\/(.+)$/)
       if (streamPrefixed) {
         streamProvider = asProvider(streamPrefixed[1])
         streamKey = streamPrefixed[2]!
@@ -2042,7 +2665,9 @@ export function installPanProtocol(): void {
           ? resolveQuarkDownload(fileId, force)
           : streamProvider === '115'
             ? resolveP115Download(fileId, force)
-            : resolveDlink(fileId, force)
+            : streamProvider === 'aliyun'
+              ? resolveAliyunDownload(fileId, force)
+              : resolveDlink(fileId, force)
       let dlink = await resolveUrl(false)
       let res = await fetchMedia(dlink, method, range, req.signal, streamProvider)
       if (
@@ -2056,7 +2681,8 @@ export function installPanProtocol(): void {
         }
         if (streamProvider === 'baidu') dlinkCache.delete(fileId)
         else if (streamProvider === 'quark') quarkDlinkCache.delete(fileId)
-        else p115DlinkCache.delete(fileId)
+        else if (streamProvider === '115') p115DlinkCache.delete(fileId)
+        else aliyunDlinkCache.delete(fileId)
         dlink = await resolveUrl(true)
         res = await fetchMedia(dlink, method, range, req.signal, streamProvider)
       }

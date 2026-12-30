@@ -4895,6 +4895,17 @@ body.mx-menu .pb-dmcap-btn[data-tip]::after {
   overflow: hidden;
 }
 
+.panel.is-sub-drop {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-dim);
+}
+
+.sub-drop-hint.is-over {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .form-row {
   display: flex;
   align-items: flex-end;
@@ -14276,6 +14287,15 @@ body.mx-idle .pan-player-top {
     rgba(20, 24, 34, 0.5);
   border-color: rgba(104, 164, 255, 0.24);
 }
+.pan-hub-card.is-aliyun {
+  --hub-color: #7d8cff;
+  --hub-soft: rgba(98, 108, 255, 0.2);
+  background:
+    radial-gradient(110% 120% at 100% 0%, rgba(94, 104, 255, 0.22), transparent 54%),
+    linear-gradient(160deg, rgba(124, 92, 255, 0.08), transparent 48%),
+    rgba(20, 24, 34, 0.5);
+  border-color: rgba(145, 150, 255, 0.24);
+}
 .pan-hub-card:not(:disabled):hover {
   transform: translateY(-3px);
   border-color: var(--hub-color);
@@ -18241,6 +18261,29 @@ body.mx-idle .pan-player-top {
 .btn.cf-btn.has-on:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
+/* 4K 按钮开启时用金色标识，不再沿用筛选的 accent 蓝 */
+.btn.cf-4k.has-on {
+  border-color: color-mix(in srgb, #f5c76a 62%, transparent);
+  color: #f5c76a;
+  background: color-mix(in srgb, #f5c76a 14%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #f5c76a 20%, transparent), 0 0 14px color-mix(in srgb, #f5c76a 12%, transparent);
+}
+.btn.cf-4k.has-on:hover:not(:disabled) {
+  border-color: color-mix(in srgb, #f5c76a 82%, transparent);
+  color: #ffdd8a;
+  background: color-mix(in srgb, #f5c76a 22%, transparent);
+}
+:root[data-light='on'] .btn.cf-4k.has-on {
+  border-color: color-mix(in srgb, #c58a05 55%, transparent) !important;
+  color: #9a6b00 !important;
+  background: color-mix(in srgb, #f5c76a 18%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #c58a05 16%, transparent);
+}
+:root[data-light='on'] .btn.cf-4k.has-on:hover:not(:disabled) {
+  border-color: color-mix(in srgb, #c58a05 74%, transparent) !important;
+  color: #7c5400 !important;
+  background: color-mix(in srgb, #f5c76a 28%, transparent) !important;
+}
 .cf-badge {
   min-width: 15px;
   height: 15px;
@@ -19609,20 +19652,23 @@ body.mx-idle .pan-player-top {
   padding: 0 9px;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  color: var(--text-2);
+  background: transparent;
+  color: var(--text-3);
   font-size: 11.5px;
   line-height: 22px;
+  opacity: 0.62;
   cursor: pointer;
-  transition: background 0.14s var(--ease), color 0.14s var(--ease), border-color 0.14s var(--ease);
+  transition: background 0.14s var(--ease), color 0.14s var(--ease), border-color 0.14s var(--ease), opacity 0.14s var(--ease);
 }
 
 .chip-sort-btn:hover {
-  background: color-mix(in srgb, var(--text) 14%, transparent);
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   color: var(--text);
 }
 
 .chip-sort-btn.on {
+  opacity: 1;
   background: var(--text);
   border-color: var(--text);
   color: #0b0d10;
@@ -19635,12 +19681,12 @@ body.mx-idle .pan-player-top {
 }
 
 :root[data-light='on'] .chip-sort-btn:not(.on) {
-  background: rgba(0, 0, 0, 0.05);
-  color: rgba(20, 22, 26, 0.72);
+  background: transparent;
+  color: rgba(20, 22, 26, 0.55);
 }
 
 :root[data-light='on'] .chip-sort-btn:hover:not(.on) {
-  background: rgba(0, 0, 0, 0.09);
+  background: rgba(0, 0, 0, 0.08);
   color: #111;
 }
 

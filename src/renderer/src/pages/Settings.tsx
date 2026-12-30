@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, DragEvent as ReactDragEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from '@/components/Icon'
 import { QrCode } from '@/components/QrCode'
 import { AiPanel } from '@/components/AiPanel'
@@ -25,6 +25,7 @@ import {
   removeSub,
   syncAll,
   syncSub,
+  toast,
   toggleSub,
   toggleSubHidden,
   toggleSubSite,
@@ -787,13 +788,21 @@ function LibraryModePanel(): JSX.Element {
 }
 
 export function Settings(): JSX.Element {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const handledDropRef = useRef('')
   const subs = useStore((s) => s.subs)
   const info = useStore((s) => s.info)
   const settings = useStore((s) => s.settings)
   const syncing = useStore((s) => s.syncing)
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
+  const [subDragOver, setSubDragOver] = useState(false)
   const [busy, setBusy] = useState('')
+  const [dupConfirm, setDupConfirm] = useState<{
+    list: string[]
+    hits: { value: string; existing: { id: string; name: string }[] }[]
+  } | null>(null)
   const [openSubSites, setOpenSubSites] = useState('')
   const [siteQuery, setSiteQuery] = useState('')
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId>(() => {
@@ -839,6 +848,27 @@ export function Settings(): JSX.Element {
       /* ignore */
     }
   }
+  // 窗口任意位置拖入的 .py 源：跳到这里，切到「片源与数据」并把脚本填进添加订阅框，等用户手动点「添加」
+  useEffect(() => {
+    const st = location.state as { addSubPaths?: string[]; addSubNonce?: number } | null
+    const paths = st?.addSubPaths
+    if (!paths?.length) return
+    const sig = `${st?.addSubNonce ?? ''}|${paths.join('|')}`
+    if (handledDropRef.current === sig) return
+    handledDropRef.current = sig
+    selectSettingsGroup('source')
+    window.setTimeout(() => {
+      const panel = document.querySelector('[data-sub-drop]')
+      panel?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const ta = panel?.querySelector('textarea') as HTMLTextAreaElement | null
+      ta?.focus()
+    }, 80)
+    const value = [...new Set(paths)].join('\n')
+    setUrl(value)
+    toast(paths.length > 1 ? `已填入 ${paths.length} 个源文件，点「添加」导入` : '已填入源文件，点「添加」导入')
+    navigate('/settings', { replace: true, state: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state])
   const [bkBusy, setBkBusy] = useState<'' | 'export' | 'import'>('')
   const [bkNote, setBkNote] = useState('')
   const [tmdbDraft, setTmdbDraft] = useState(settings.tmdbApiKey ?? '')
@@ -927,16 +957,100 @@ export function Settings(): JSX.Element {
     }
   }
 
-  async function submit(): Promise<void> {
-    const value = url.trim()
-    if (!value) return
+  const SUB_DROP_RE = /\.(py|json|m3u8?|js|md5|txt)$/i
+  const hasDragFiles = (e: ReactDragEvent): boolean =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files')
+
+  function onSubDragEnter(e: ReactDragEvent<HTMLDivElement>): void {
+    if (!hasDragFiles(e)) return
+    e.preventDefault()
+    setSubDragOver(true)
+  }
+
+  function onSubDragOver(e: ReactDragEvent<HTMLDivElement>): void {
+    if (!hasDragFiles(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    setSubDragOver(true)
+  }
+
+  function onSubDragLeave(e: ReactDragEvent<HTMLDivElement>): void {
+    if (!hasDragFiles(e)) return
+    const next = e.relatedTarget as Node | null
+    if (next && e.currentTarget.contains(next)) return
+    setSubDragOver(false)
+  }
+
+  function onSubDrop(e: ReactDragEvent<HTMLDivElement>): void {
+    if (!hasDragFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    setSubDragOver(false)
+    const paths = Array.from(e.dataTransfer.files)
+      .map((f) => window.api.local.pathOf(f))
+      .filter(Boolean)
+    if (!paths.length) {
+      window.alert('没有读到拖入的文件路径，请直接拖本机的 .py 源文件。')
+      return
+    }
+    const accepted = paths.filter((p) => SUB_DROP_RE.test(p))
+    const ignored = paths.filter((p) => !SUB_DROP_RE.test(p))
+    if (!accepted.length) {
+      window.alert(
+        `暂不支持拖入这种文件：\n${ignored.join('\n')}\n\n可拖入 .py 脚本源，以及 .json / .m3u / .js / .md5 / .txt 订阅文件。`
+      )
+      return
+    }
+    if (ignored.length) {
+      window.alert(`以下文件类型不支持，已忽略：\n${ignored.join('\n')}`)
+    }
+    const lines = [
+      ...new Set([
+        ...(url.trim() ? url.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : []),
+        ...accepted
+      ])
+    ]
+    const merged = lines.join('\n')
+    setUrl(merged)
+    toast('已填入源文件，确认后点「添加」导入')
+  }
+
+  /** 判断两个订阅地址是否指向同一个源：远程地址去掉末尾多余斜杠后比较，本地路径不区分大小写和斜杠方向 */
+  function subSourceKey(raw: string): string {
+    const v = raw.trim()
+    if (/^https?:\/\//i.test(v)) return v.replace(/\/+$/g, '')
+    return v.replace(/\\/g, '/').replace(/\/+$/g, '').toLowerCase()
+  }
+
+  function findDuplicateSubs(list: string[]): { value: string; existing: { id: string; name: string }[] }[] {
+    const byKey = new Map<string, { id: string; name: string }[]>()
+    for (const sub of subs) {
+      const key = subSourceKey(sub.url)
+      const arr = byKey.get(key)
+      if (arr) arr.push({ id: sub.id, name: sub.name })
+      else byKey.set(key, [{ id: sub.id, name: sub.name }])
+    }
+    const hits: { value: string; existing: { id: string; name: string }[] }[] = []
+    for (const value of list) {
+      // 直接粘贴的 JSON 内容会落成带哈希的本地文件，不参与旧源匹配
+      if (/^[\[{]/.test(value)) continue
+      const existing = byKey.get(subSourceKey(value))
+      if (existing?.length) hits.push({ value, existing })
+    }
+    return hits
+  }
+
+  async function performAdd(list: string[], replaceIds: string[], customName?: string): Promise<void> {
     setBusy('add')
     try {
-      const isInlineConfig = /^[\[{]/.test(value)
-      const list = isInlineConfig
-        ? [value]
-        : [...new Set(value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))]
-      const { ok, errors } = await addSubs(list, name.trim() || undefined)
+      for (const id of replaceIds) {
+        try {
+          await removeSub(id)
+        } catch {
+          /* 旧源已经不在了就继续导入新的 */
+        }
+      }
+      const { ok, errors } = await addSubs(list, customName)
       if (errors.length) {
         const detail = errors
           .slice(0, 4)
@@ -954,6 +1068,22 @@ export function Settings(): JSX.Element {
     } finally {
       setBusy('')
     }
+  }
+
+  async function submit(override?: string): Promise<void> {
+    const value = (override ?? url).trim()
+    if (!value) return
+    const isInlineConfig = /^[\[{]/.test(value)
+    const list = isInlineConfig
+      ? [value]
+      : [...new Set(value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))]
+    const customName = name.trim() || undefined
+    const hits = findDuplicateSubs(list)
+    if (hits.length) {
+      setDupConfirm({ list, hits })
+      return
+    }
+    await performAdd(list, [], customName)
   }
 
   return (
@@ -1048,7 +1178,14 @@ export function Settings(): JSX.Element {
               <h3 className="section-title">添加订阅</h3>
           <span className="section-more muted">支持 TVBox 整包/多仓 JSON、苹果CMS（JSON/XML）接口、M3U 点播、猫源 .js.md5、JS 脚本、Java Spider、Python .py 脚本源（type=3）、网页规则站，可粘贴配置内容或多行地址批量添加；不支持需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫</span>
         </div>
-        <div className="panel">
+        <div
+          className={`panel${subDragOver ? ' is-sub-drop' : ''}`}
+          data-sub-drop
+          onDragEnter={onSubDragEnter}
+          onDragOver={onSubDragOver}
+          onDragLeave={onSubDragLeave}
+          onDrop={onSubDrop}
+        >
           <div className="form-row">
             <label className="field">
               <span className="field-label">名称（可选）</span>
@@ -1074,8 +1211,10 @@ export function Settings(): JSX.Element {
               {busy === 'add' ? <span className="spin" /> : <Icon name="plus" size={14} />} 添加
             </button>
           </div>
-          <p className="muted kv-hint" style={{ margin: '0 16px 14px' }}>
-            暂不支持：需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫。导入后会自动跳过不支持的站点并显示「跳过 N」。
+          <p className={`muted kv-hint sub-drop-hint${subDragOver ? ' is-over' : ''}`} style={{ margin: '0 16px 14px' }}>
+            {subDragOver
+              ? '松手填入文件路径，确认后点「添加」导入'
+              : '可以把 .py 脚本文件（以及 .json / .m3u / .js / .md5 / .txt 订阅文件）直接拖到这里，松手只会填入路径，确认后点「添加」导入；已有相同订阅源时会询问是否继续导入或替换旧源。暂不支持：需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫。导入后会自动跳过不支持的站点并显示「跳过 N」。'}
           </p>
         </div>
       </section>
@@ -1690,6 +1829,39 @@ export function Settings(): JSX.Element {
       </section>
         </div>
       </div>
+      <ConfirmDialog
+        open={dupConfirm !== null}
+        title="发现相同的订阅源"
+        icon="alert"
+        cancelText="取消"
+        extraText="仍然导入"
+        confirmText="替换旧源"
+        busy={busy === 'add'}
+        onCancel={() => {
+          if (busy !== 'add') setDupConfirm(null)
+        }}
+        onExtra={() => {
+          if (!dupConfirm || busy === 'add') return
+          const pending = dupConfirm
+          setDupConfirm(null)
+          void performAdd(pending.list, [], name.trim() || undefined)
+        }}
+        onConfirm={() => {
+          if (!dupConfirm || busy === 'add') return
+          const pending = dupConfirm
+          const replaceIds = [...new Set(pending.hits.flatMap((h) => h.existing.map((e) => e.id)))]
+          setDupConfirm(null)
+          void performAdd(pending.list, replaceIds, name.trim() || undefined)
+        }}
+      >
+        <p className="confirm-sub" style={{ whiteSpace: 'pre-line', wordBreak: 'break-all' }}>
+          {dupConfirm
+            ? `以下订阅源已经存在：${dupConfirm.hits
+                .map((h) => `${h.existing.map((e) => e.name).join(' / ')}（${h.value.length > 80 ? `${h.value.slice(0, 80)}…` : h.value}）`)
+                .join('；')}\n\n可以取消不改动、仍要额外导入一份新的，或者替换旧源（移除已有订阅后重新导入）。`
+            : ''}
+        </p>
+      </ConfirmDialog>
     </div>
   )
 }

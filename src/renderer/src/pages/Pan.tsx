@@ -7,8 +7,9 @@ import { PanPlayer } from '@/components/PanPlayer'
 import panBaiduLogo from '@/assets/pan-baidu.png'
 import panQuarkLogo from '@/assets/pan-quark.png'
 import pan115Logo from '@/assets/pan-115.png'
+import panAliyunLogo from '@/assets/pan-aliyun.png'
 
-const PAN_PROVIDERS: PanProvider[] = ['baidu', 'quark', '115']
+const PAN_PROVIDERS: PanProvider[] = ['baidu', 'quark', '115', 'aliyun']
 
 const PAN_META: Record<
   PanProvider,
@@ -37,13 +38,21 @@ const PAN_META: Record<
     desc: '扫码登录 115 网盘，目录和播放体验与百度网盘保持一致。',
     feats: ['在线播放', '超分', '弹幕'],
     lead: '打开手机上的 115 网盘 App，扫一扫右侧二维码并确认登录。'
+  },
+  aliyun: {
+    name: '阿里云盘',
+    en: 'ALIYUN DRIVE',
+    appName: '阿里云盘 App',
+    desc: '扫码登录阿里云盘，浏览网盘目录里的视频并直接在线播放。',
+    feats: ['在线播放', '超分', '弹幕'],
+    lead: '打开手机上的阿里云盘 App，扫一扫右侧二维码并确认登录。'
   }
 }
 
 function providerFromSearch(search: string): PanProvider | null {
   const params = new URLSearchParams(search)
   const p = params.get('p')
-  if (p === 'baidu' || p === 'quark' || p === '115') return p
+  if (p === 'baidu' || p === 'quark' || p === '115' || p === 'aliyun') return p
   return params.get('dir') !== null ? 'baidu' : null
 }
 
@@ -90,7 +99,8 @@ function panHref(provider: PanProvider, dir: string): string {
 const PAN_LOGOS: Record<PanProvider, string> = {
   baidu: panBaiduLogo,
   quark: panQuarkLogo,
-  '115': pan115Logo
+  '115': pan115Logo,
+  aliyun: panAliyunLogo
 }
 
 function BrandMark({ kind, size = 44 }: { kind: PanProvider; size?: number }): JSX.Element {

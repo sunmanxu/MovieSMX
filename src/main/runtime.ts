@@ -657,7 +657,8 @@ async function callJs(site: Site, action: string, params: Record<string, unknown
 
 /* --------------------------------------------------------------- 结果归一 */
 
-const DIRECT_URL = /^(?:https?:)?\/\//i
+// 只有明确的媒体直链才跳过脚本解析；http 播放页/id（如 v.qq.com 的剧集 id）仍要交给脚本的 playerContent 处理
+const DIRECT_URL = /^(?:https?:)?\/\/[^\s]+\.(?:m3u8|mp4|flv|mkv|ts|webm|mov|m4v|mp3|aac|m4a)(?:[?#]|$)/i
 
 function rawItemToRawVod(it: Record<string, unknown>): RawVod {
   const pick = (...keys: string[]): unknown => {
@@ -848,7 +849,7 @@ export async function runtimePlay(
   site: Site,
   flag: string,
   id: string
-): Promise<{ url: string; parse: number; kind: Site['kind'] }> {
+): Promise<{ url: string; parse: number; kind: Site['kind']; headers?: Record<string, string> }> {
   let data: unknown
   if (site.kind === 'html') throw new Error('网页规则站直接使用播放页地址，不需要脚本解析')
   if (site.kind === 'python') {
@@ -866,12 +867,41 @@ export async function runtimePlay(
   } else {
     data = await callJs(site, 'play', { flag, id, flags: [] })
   }
-  const d = data as { url?: string; data?: string; playUrl?: string; parse?: number; msg?: string } | string | null
+  const d = data as
+    | {
+        url?: string
+        data?: string
+        playUrl?: string
+        parse?: number
+        msg?: string
+        header?: unknown
+        headers?: unknown
+      }
+    | string
+    | null
   const url = typeof d === 'string' ? d : d?.url || d?.data || d?.playUrl || ''
   if (!url) {
     const msg = typeof d === 'object' && d ? d.msg : ''
     throw new Error(msg || '片源没有返回播放地址')
   }
   const parse = typeof d === 'object' && d ? Number(d.parse) || 0 : 0
-  return { url, parse, kind: site.kind }
+  const headers = typeof d === 'object' && d ? parsePlayHeaders(d.header ?? d.headers) : undefined
+  return { url, parse, kind: site.kind, headers }
+}
+
+function parsePlayHeaders(raw: unknown): Record<string, string> | undefined {
+  let obj = raw
+  if (typeof obj === 'string') {
+    try {
+      obj = JSON.parse(obj)
+    } catch {
+      return undefined
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim() && /^[a-z0-9-]+$/i.test(k)) out[k] = v.trim()
+  }
+  return Object.keys(out).length ? out : undefined
 }

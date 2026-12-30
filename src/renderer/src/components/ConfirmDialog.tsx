@@ -9,8 +9,10 @@ export function ConfirmDialog({
   children,
   confirmText = '确认',
   cancelText = '取消',
+  extraText,
   busy = false,
   onConfirm,
+  onExtra,
   onCancel
 }: {
   open: boolean
@@ -19,8 +21,10 @@ export function ConfirmDialog({
   children: ReactNode
   confirmText?: string
   cancelText?: string
+  extraText?: string
   busy?: boolean
   onConfirm: () => void
+  onExtra?: () => void
   onCancel: () => void
 }): JSX.Element | null {
   if (!open) return null
@@ -46,6 +50,11 @@ export function ConfirmDialog({
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>
             {cancelText}
           </button>
+          {extraText && onExtra ? (
+            <button type="button" className="btn" disabled={busy} onClick={onExtra}>
+              {extraText}
+            </button>
+          ) : null}
           <button type="button" className="btn btn-primary" disabled={busy} onClick={onConfirm}>
             {busy ? '处理中…' : confirmText}
           </button>

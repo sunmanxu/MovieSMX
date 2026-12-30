@@ -639,7 +639,7 @@ export function registerIpc(win: BrowserWindow): void {
     return setSyncDir(r.filePaths[0])
   })
 
-  // ---- 网盘直连（百度 / 夸克 / 115）
+  // ---- 网盘直连（百度 / 夸克 / 115 / 阿里云盘）
   ipcMain.handle(IPC.panStatus, (_e, provider?: string) => panStatus(provider))
   ipcMain.handle(IPC.panQrStart, (_e, provider?: string) => panQrStart(provider))
   ipcMain.handle(IPC.panQrPoll, (_e, token: string) => panQrPoll(String(token ?? '')))

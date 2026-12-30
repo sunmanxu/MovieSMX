@@ -1151,7 +1151,7 @@ export interface NasSearchResult {
 
 /* ------------------------------------------------------------ 网盘直连 */
 
-export type PanProvider = 'baidu' | 'quark' | '115'
+export type PanProvider = 'baidu' | 'quark' | '115' | 'aliyun'
 
 export interface PanEntry {
   id: string

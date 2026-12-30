@@ -1471,7 +1471,12 @@ export function Player(): JSX.Element {
     if (!art || seekedRef.current) return
     // 刚换过源就接着上一个源播到的位置；正常进入这一集才用存档进度
     const pos = carryRef.current || saved?.position
-    if (!pos || pos <= 5) return
+    if (!pos) return
+    // 只看了不到 10 秒（例如快速翻片）不当作续播：否则每次起播先出画面再跳走，看起来像开头卡一下
+    if (pos <= 10) {
+      seekedRef.current = true
+      return
+    }
     const trySeek = (): boolean => {
       const d = art.video.duration
       if (!Number.isFinite(d) || d <= 0) return false

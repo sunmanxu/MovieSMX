@@ -5,6 +5,7 @@ import { IPC } from '@shared/types'
 import type { FollowItem, NowPlaying, TrayCommand } from '@shared/types'
 import { latestEpisodeText } from '@shared/follow'
 import { isBiliHost } from './bili'
+import { getMediaHeaders } from './mediaHeaders'
 import { registerIpc, isPlayMode } from './ipc'
 import { installImageCache, registerImageScheme } from './covers'
 import { installLocalFiles, isVideoFile, registerLocalScheme } from './local'
@@ -305,6 +306,15 @@ function installBiliReferer(): void {
         }
       } catch {
         /* ignore malformed url */
+      }
+      // 脚本/Python 源返回的播放请求头（UA、Referer 等）
+      const extra = getMediaHeaders(details.url)
+      if (extra) {
+        for (const [k, v] of Object.entries(extra)) {
+          const existing = Object.keys(details.requestHeaders).find((x) => x.toLowerCase() === k.toLowerCase())
+          if (existing) details.requestHeaders[existing] = v
+          else details.requestHeaders[k] = v
+        }
       }
       callback({ requestHeaders: details.requestHeaders })
     }

@@ -1,6 +1,7 @@
 import type { ResolveResult } from '@shared/types'
 import { fetchText } from './cms'
 import { resolveBiliPage } from './bili'
+import { registerMediaHeaders } from './mediaHeaders'
 
 const MEDIA_EXT = /\.(m3u8|mp4|flv|mkv|ts)$/i
 
@@ -73,9 +74,13 @@ export async function resolvePlayUrl(raw: string, referer?: string): Promise<Res
       const info = await resolveRuntimePlay(site, flag, id)
       const url = info.url
       if (!url) return { ok: false, error: '解析为空：片源没有返回播放地址' }
-      if (isDirectMedia(url) || isLocalProxyStream(url)) return { ok: true, url, direct: true }
+      if (isDirectMedia(url) || isLocalProxyStream(url)) {
+        registerMediaHeaders(url, info.headers)
+        return { ok: true, url, direct: true }
+      }
       // Python 脚本 parse=0 返回的已经是解析好的真实流地址（有的 CDN 路径不带扩展名）
       if (info.kind === 'python' && info.parse === 0 && /^https?:\/\//i.test(url)) {
+        registerMediaHeaders(url, info.headers)
         return { ok: true, url, direct: true }
       }
       // 有些蜘蛛返回的是解析页地址，再走一次页面抓直链
