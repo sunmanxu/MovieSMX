@@ -658,7 +658,7 @@ export function TopBar(): JSX.Element {
             ? '有更新版本'
             : upd === 'checking'
               ? '检查中…'
-              : `v${info?.version ?? '0.1.0'}${info?.channel === 'stable' ? ' 稳定版' : ' 工程版'}`}
+              : `v${info?.version ?? '0.1.0'}${info?.channel === 'internal' ? ' 工程版' : ''}`}
         </button>
         {tip ? <span className="ver-tip">{tip}</span> : null}
       </div>
