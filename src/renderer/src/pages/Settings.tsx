@@ -957,7 +957,7 @@ export function Settings(): JSX.Element {
   }
 
   return (
-    <div className="page page-cat settings-page">
+    <div className={`page page-cat settings-page${sectionVisible('releases') ? ' is-release-view' : ''}`}>
       <div className="settings-layout">
         <aside className="settings-side">
           <div className="settings-search-box">

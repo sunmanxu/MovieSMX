@@ -19146,6 +19146,44 @@ body.mx-idle .pan-player-top {
   justify-content: center;
 }
 
+/* 全部版本页：撑满窗口剩余高度，让版本更新内容框自适应补齐底部空白 */
+.settings-page.is-release-view {
+  height: calc(100vh - 58px);
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-page.is-release-view .settings-layout {
+  flex: 1 1 auto;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.settings-page.is-release-view .settings-content {
+  min-height: 0;
+}
+
+.settings-page.is-release-view .settings-section.is-visible {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.settings-page.is-release-view .rel-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.settings-page.is-release-view .rel-explorer {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 420px;
+}
+
 .rel-empty-box {
   text-align: center;
   padding: 20px;
