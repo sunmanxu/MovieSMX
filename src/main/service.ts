@@ -43,6 +43,9 @@ import { biliClasses, biliDetail, biliList, biliSearch } from './bili'
 import { absoluteRuntimeUrl, setSpiderPeerResolver } from './spider'
 import { normalizeHtmlRules } from './htmlRules'
 import { isAdult } from '@shared/adult'
+import { is4kSourceText } from '@shared/quality'
+import { isK4Kind, k4FreshnessOfTypeName, k4KindOfTypeName, k4RecencyOf } from '@shared/k4'
+import type { K4ContentKind, K4Kind, K4Sort } from '@shared/k4'
 import { curatedOf, CURATED, curatedRank } from '@shared/curated'
 import type { CuratedCat } from '@shared/curated'
 import { builtinLive, loadLive, parseLiveJson, parseLiveText } from './live'
@@ -193,7 +196,8 @@ export function info(): AppInfo {
     version: app.getVersion(),
     userData: dataDir(),
     platform: process.platform,
-    channel: __BUILD_CHANNEL__
+    // 开发环境本机 electron 启动时一律当工程版，避免顶栏误标「稳定版」和已安装稳定版混淆
+    channel: app.isPackaged ? __BUILD_CHANNEL__ : 'internal'
   }
 }
 
@@ -487,15 +491,23 @@ function toSites(
       continue
     }
 
-    // 1. Python 规则源：TVBox 需要内置 Python 解释器，MovieSMX 桌面端不支持，
-    // 保留站点并明确标出来，导入统计里能看到，默认禁用不浪费搜索时间
+    // 1. Python 脚本源：TVBox / 影视仓 type=3 的 .py Spider，由内置嵌入式 Python 运行时执行
     if (
       /\.py(?:[?#]|$)/i.test(apiRaw) ||
       /\.py(?:[?#]|$)/i.test(apiResolved) ||
       /^py_/i.test(key) ||
       /^py_/i.test(apiRaw)
     ) {
-      unsupported('Python 规则源（MovieSMX 暂不支持，已自动跳过）')
+      const pyApi = /\.py(?:[?#]|$)/i.test(apiResolved)
+        ? apiResolved
+        : /\.py(?:[?#]|$)/i.test(apiRaw) || /^py_/i.test(apiRaw)
+          ? apiRaw
+          : apiResolved
+      if (!pyApi) {
+        unsupported('Python 规则源缺少脚本地址')
+        continue
+      }
+      out.push({ ...siteBase, api: pyApi, kind: 'python' })
       continue
     }
 
@@ -843,11 +855,29 @@ interface LoadedSub {
   sites: Site[]
   live: { name: string; url: string }[]
   singleApi: boolean
-  sourceType: 'config' | 'single' | 'm3u' | 'catpaw' | 'js'
+  sourceType: 'config' | 'single' | 'm3u' | 'catpaw' | 'js' | 'python'
 }
 
 async function loadSubscription(clean: string, customName: string | undefined, stamp: number): Promise<LoadedSub> {
   const isFile = !/^https?:\/\//i.test(clean)
+  if (/\.py(?:[?#]|$)/i.test(clean)) {
+    const tail = clean.split(/[?#]/)[0].split(/[\\/]/).pop()?.replace(/\.py$/i, '') || 'Python 片源'
+    return {
+      sites: [
+        {
+          id: `py_${shortHash(clean)}`,
+          name: customName?.trim() || tail,
+          api: clean,
+          kind: 'python',
+          enabled: true,
+          syncedAt: stamp
+        }
+      ],
+      live: [],
+      singleApi: false,
+      sourceType: 'python'
+    }
+  }
   // 猫源标准入口 .js.md5，或者直接填打包好的猫源 index.js
   if (/\.js\.md5(?:[?#]|$)/i.test(clean)) {
     const installed = await prepareCatPawBundle(clean)
@@ -905,7 +935,10 @@ function subDefaultName(clean: string, customName: string | undefined, loaded: L
       return '猫源'
     }
   }
-  return clean.split(/[\\/]/).pop()?.replace(/\.(?:json|m3u8?|txt|m?js|js\.md5)$/i, '') || '订阅'
+  if (loaded.sourceType === 'python') {
+    return clean.split(/[?#]/)[0].split(/[\\/]/).pop()?.replace(/\.py$/i, '') || 'Python 片源'
+  }
+  return clean.split(/[\\/]/).pop()?.replace(/\.(?:json|m3u8?|txt|m?js|js\.md5|py)$/i, '') || '订阅'
 }
 
 export async function addSub(url: string, name?: string): Promise<Subscription> {
@@ -955,6 +988,22 @@ export function toggleSub(id: string, enabled: boolean): Subscription[] {
   return subStore.update((list) => list.map((s) => (s.id === id ? { ...s, enabled } : s)))
 }
 
+/** 开关某个订阅下的单个子站点；关闭后不再参与搜索/首页推荐 */
+export function toggleSubSite(subId: string, siteId: string, enabled: boolean): Subscription[] {
+  return subStore.update((list) =>
+    list.map((sub) =>
+      sub.id === subId
+        ? {
+            ...sub,
+            sites: sub.sites.map((site) =>
+              site.id === siteId && !site.disabledReason ? { ...site, enabled } : site
+            )
+          }
+        : sub
+    )
+  )
+}
+
 /** D37 隐私空间：把某个订阅设为隐藏（平时不参与搜索和首页，只在隐私空间解锁后可见） */
 export function setSubHidden(id: string, hidden: boolean): Subscription[] {
   return subStore.update((list) => list.map((s) => (s.id === id ? { ...s, hidden: hidden || undefined } : s)))
@@ -984,10 +1033,13 @@ export async function syncSub(id: string): Promise<Subscription> {
     const old = new Map(sub.sites.map((s) => [oldKeyOf(s), s]))
     const usedIds = new Set<string>()
     const sites = loaded.sites.map((s) => {
-      const reused = old.get(oldKeyOf(s))?.id
+      const prev = old.get(oldKeyOf(s))
+      const reused = prev?.id
       const id = reused && !usedIds.has(reused) ? reused : s.id
       usedIds.add(id)
-      return { ...s, id }
+      // 用户手动关掉的子站点，同步后保持关闭（上游新加或原本不支持的站点仍按默认状态）
+      const keepOff = prev && !prev.disabledReason && prev.enabled === false && s.enabled
+      return { ...s, id, ...(keepOff ? { enabled: false } : {}) }
     })
     const next: Subscription = {
       ...sub,
@@ -1188,7 +1240,8 @@ export const CATS: { key: CatKey; title: string }[] = [
   { key: 'tv', title: '剧集' },
   { key: 'show', title: '综艺' },
   { key: 'anime', title: '动漫' },
-  { key: 'doc', title: '纪录片' }
+  { key: 'doc', title: '纪录片' },
+  { key: '4k', title: '4K' }
 ]
 
 /**
@@ -1217,7 +1270,7 @@ interface SiteClass {
 
 /** 站点分流：B站 / M3U / JS 脚本 / 猫源 / Java Spider / 网页规则走各自适配，其余走苹果 CMS JSON 接口 */
 function isRuntimeKind(kind: Site['kind']): boolean {
-  return kind === 'catvod' || kind === 'drpy' || kind === 'xbpq' || kind === 'catpaw' || kind === 'jar' || kind === 'html'
+  return kind === 'catvod' || kind === 'drpy' || kind === 'xbpq' || kind === 'catpaw' || kind === 'jar' || kind === 'html' || kind === 'python'
 }
 
 async function listSiteAny(
@@ -1271,7 +1324,11 @@ async function siteClasses(site: Site): Promise<SiteClass[]> {
 }
 
 /** 脚本/猫源源在播放页选择的线路和集 id 交给运行时解析成真实地址 */
-export async function resolveRuntimePlay(siteId: string, flag: string, id: string): Promise<string> {
+export async function resolveRuntimePlay(
+  siteId: string,
+  flag: string,
+  id: string
+): Promise<{ url: string; parse: number; kind: Site['kind'] }> {
   const site = usableSite(siteId)
   if (!site) throw new Error('片源不存在或已停用')
   if (!isRuntimeKind(site.kind)) throw new Error('这个片源不需要运行时解析')
@@ -1418,6 +1475,327 @@ async function categoryBaseFeed(
   return { items, hasMore: full && page < 60 }
 }
 
+/* ------------------------------------------------- 4K 专区（只从 4K 片源取片） */
+
+interface K4Stream {
+  site: Site
+  typeId?: string
+  /** 分类原名，用于「最新」排序时判断更新型/盘点型分类 */
+  typeName?: string
+  /** 更新新鲜度权重，越小越新 */
+  fresh?: number
+  /** 该分类归属的内容类型；猫源首页流没有分类信息，只进「全部」 */
+  kind?: K4ContentKind
+  /** 站点首页流只取第一轮，翻页后跳过，避免重复刷同一批老片 */
+  once?: boolean
+}
+
+function k4WithTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let done = false
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      resolve(fallback)
+    }, ms)
+    p.then(
+      (v) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve(v)
+      },
+      () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve(fallback)
+      }
+    )
+  })
+}
+
+/**
+ * 4K 专区队列：
+ * - 4K Python 脚本源先按各自分类轮转，保证每屏都有真 4K 片；
+ * - 4K 猫源作为补充，每 4 条 Python 分类后插一条，首页流只取一次；
+ * - 队列随 feedSeed 在每一轮内打散，「换一批」能换到不同分类组合。
+ */
+async function buildK4Queue(kind: K4Kind = 'all'): Promise<K4Stream[]> {
+  const sites = activeSites().filter(
+    (s) => s.kind !== 'bili' && s.kind !== 'm3u' && is4kSourceText(s.name, s.api)
+  )
+  if (!sites.length) return []
+
+  const pySites = sites.filter((s) => s.kind === 'python')
+  const otherSites = sites.filter((s) => s.kind !== 'python')
+
+  const classesBySite = await Promise.all(
+    pySites.map(async (site) => {
+      const types = await k4WithTimeout(
+        siteClasses(site).catch(() => [] as SiteClass[]),
+        12000,
+        [] as SiteClass[]
+      )
+      const hasChild = new Set(types.map((t) => t.pid))
+      const leaves = types.filter((t) => !hasChild.has(t.id)).filter((t) => !/(伦理|倫理)/.test(t.name))
+      const classes = (leaves.length ? leaves : types)
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          kind: k4KindOfTypeName(t.name),
+          fresh: k4FreshnessOfTypeName(t.name)
+        }))
+        // 选定具体内容类型时，只保留归到该类型的分类（混合「推荐」类直接跳过）
+        .filter((c) => kind === 'all' || c.kind === kind)
+      return { site, classes }
+    })
+  )
+
+  const pyStreams: K4Stream[] = []
+  const rounds = Math.max(0, ...classesBySite.map((x) => x.classes.length))
+  for (let r = 0; r < rounds; r++) {
+    const round: K4Stream[] = []
+    classesBySite.forEach(({ site, classes }) => {
+      const c = classes[r]
+      if (c !== undefined) {
+        round.push({ site, typeId: c.id, typeName: c.name, fresh: c.fresh, kind: c.kind ?? undefined })
+      }
+    })
+    pyStreams.push(...shuffled(round, feedSeed + r * 131))
+  }
+  classesBySite.forEach(({ site, classes, }) => {
+    // 有具体类型筛选时，不能拿站点首页流兜底，否则会把混合内容漏进来
+    if (!classes.length && kind === 'all') pyStreams.push({ site, once: true, fresh: 3 })
+  })
+
+  // 猫源首页没有分类信息，无法按内容类型过滤，只在「全部」里作为补充
+  const catStreams =
+    kind === 'all'
+      ? shuffled(
+          otherSites.map((site) => ({ site, once: true, fresh: 3 }) as K4Stream),
+          feedSeed ^ 0x51ed270b
+        )
+      : []
+  const queue: K4Stream[] = []
+  let ci = 0
+  pyStreams.forEach((st, i) => {
+    queue.push(st)
+    if ((i + 1) % 4 === 0 && ci < catStreams.length) queue.push(catStreams[ci++])
+  })
+  while (ci < catStreams.length) queue.push(catStreams[ci++])
+  return queue
+}
+
+function pickK4Streams(queue: K4Stream[], page: number, k: number): (K4Stream & { pg: number })[] {
+  const total = queue.length
+  if (!total) return []
+  const picks: (K4Stream & { pg: number })[] = []
+  let step = Math.max(0, Math.floor(page)) * k
+  const maxStep = step + total * 24
+  while (picks.length < k && step < maxStep) {
+    const idx = step % total
+    const around = Math.floor(step / total)
+    step++
+    const st = queue[idx]
+    if (st.once && around > 0) continue
+    picks.push({ ...st, pg: 1 + around })
+  }
+  return picks
+}
+
+async function category4kFeed(
+  page = 0,
+  kind: K4Kind = 'all',
+  k4Filter?: CatFilter
+): Promise<{ items: Vod[]; hasMore: boolean }> {
+  const queue = await buildK4Queue(kind)
+  if (!queue.length) return { items: [], hasMore: false }
+  const picks = pickK4Streams(queue, page, STREAMS_PER_PAGE)
+  if (!picks.length) return { items: [], hasMore: false }
+
+  const got: Vod[][] = picks.map(() => [])
+  let filled = 0
+  const settled = picks.map((p, i) =>
+    cached(`k4:${p.site.id}:${p.typeId ?? 'home'}:${p.pg}`, 5 * 60_000, () =>
+      listSiteAny(p.site, p.pg, p.typeId, 12000)
+    )
+      .then((v) => {
+        // 猫源首页可能一次给两百条，切一小段就够铺一屏
+        got[i] = v.slice(0, 24)
+        filled++
+      })
+      .catch(() => {
+        filled++
+      })
+  )
+  const allDone = Promise.all(settled)
+  await Promise.race([allDone, new Promise((r) => setTimeout(r, SOFT_WAIT))])
+  void allDone
+  if (!filled && SOFT_WAIT > 0) await allDone
+
+  const seenItem = new Set<string>()
+  const byName = new Map<string, Vod>()
+  const items: Vod[] = []
+  let full = filled < picks.length
+  for (const list of got) {
+    if (list.length >= 15) full = true
+    for (const vod of list) {
+      if (!vod.pic) continue
+      if (isAdult(vod)) continue
+      // 4K 源里偶尔混着标了 1080p 的片，别让它进 4K 专区
+      if (/1080|720|标清/i.test(`${vod.name} ${vod.remarks ?? ''}`)) continue
+      if (k4Filter && !matchCatFilter(vod, k4Filter)) continue
+      const ik = `${vod.siteId}-${vod.vodId}`
+      if (seenItem.has(ik)) continue
+      let nk = nameKey(vod.name)
+      if (vod.year) nk += `#${vod.year}`
+      if (!nk) continue
+      const kept = byName.get(nk)
+      if (kept) {
+        if (!kept.score && vod.score) kept.score = vod.score
+        if (!kept.year && vod.year) kept.year = vod.year
+        if (!kept.remarks && vod.remarks) kept.remarks = vod.remarks
+        seenItem.add(ik)
+        continue
+      }
+      seenItem.add(ik)
+      byName.set(nk, vod)
+      items.push(vod)
+    }
+  }
+  return { items, hasMore: full && page < 60 }
+}
+
+const K4_NEWEST_STREAMS = 10
+const K4_NEWEST_PAGE_SIZE = 36
+/** 首屏最多等这么久，没回的源留给下一次请求用（每个源结果各自缓存，不会白跑） */
+const K4_NEWEST_SOFT_WAIT = 6500
+
+/**
+ * 4K 专区「最新」排序：
+ * 一次取各分类第一页，按年份/更新时间从新到旧重排，再分页返回；
+ * 4K 源大多不返回年份，更新型分类（最新电影/热播国剧等）视为今年，
+ * 盘点型分类（TOP250/蓝光原盘/动画大电影）没有年份时沉到底部。
+ */
+async function category4kNewestFeed(
+  kind: K4Kind,
+  page: number,
+  k4Filter?: CatFilter
+): Promise<{ items: Vod[]; hasMore: boolean }> {
+  const fsig =
+    k4Filter && catFilterActive(k4Filter)
+      ? `:${k4Filter.year}|${k4Filter.region}|${k4Filter.genre}`
+      : ''
+  const pool = await cached(`k4new:${feedSeed}:${kind}${fsig}`, 4 * 60_000, async () => {
+    const queue = await buildK4Queue(kind)
+    if (!queue.length) return [] as Vod[]
+
+    const used = new Set<string>()
+    const streamPicks = queue
+      .map((st, idx) => ({ st, idx }))
+      .filter(({ st }) => {
+        const key = `${st.site.id}:${st.typeId ?? 'home'}`
+        if (used.has(key)) return false
+        used.add(key)
+        return true
+      })
+      // 更新型分类优先：最新电影/热播国剧/新番等先取，经典/盘点类往后排
+      .sort((a, b) => (a.st.fresh ?? 3) - (b.st.fresh ?? 3) || a.idx - b.idx)
+      .slice(0, K4_NEWEST_STREAMS)
+
+    // 并发拉各分类第一页；有的 Python 源单次能卡 30 秒，不能等全部回来才出首屏
+    const got: (Vod[] | null)[] = new Array(streamPicks.length).fill(null)
+    const tasks = streamPicks.map(({ st }, wi) =>
+      cached(`k4:${st.site.id}:${st.typeId ?? 'home'}:1`, 5 * 60_000, () =>
+        listSiteAny(st.site, 1, st.typeId, 12000)
+      )
+        .then((list) => {
+          got[wi] = list
+        })
+        .catch(() => {
+          got[wi] = []
+        })
+    )
+    await Promise.race([Promise.all(tasks), new Promise((r) => setTimeout(r, K4_NEWEST_SOFT_WAIT))])
+
+    interface K4Entry {
+      vod: Vod
+      effYear: number
+      date: number
+      fresh: number
+      streamIdx: number
+      itemIdx: number
+    }
+    const entries: K4Entry[] = []
+    const seenItem = new Set<string>()
+    const byName = new Map<string, K4Entry>()
+    const nowYear = new Date().getFullYear()
+
+    streamPicks.forEach(({ st, idx: streamIdx }, wi) => {
+      const list = got[wi] ?? []
+      if (!list.length) return
+      const fresh = st.fresh ?? 3
+      for (let itemIdx = 0; itemIdx < Math.min(list.length, 24); itemIdx++) {
+        const vod = list[itemIdx]
+        if (!vod.pic) continue
+        if (isAdult(vod)) continue
+        if (/1080|720|标清/i.test(`${vod.name} ${vod.remarks ?? ''}`)) continue
+        if (k4Filter && !matchCatFilter(vod, k4Filter)) continue
+        const ik = `${vod.siteId}-${vod.vodId}`
+        if (seenItem.has(ik)) continue
+        let nk = nameKey(vod.name)
+        if (vod.year) nk += `#${vod.year}`
+        if (!nk) continue
+        const rec = k4RecencyOf(vod)
+        const effYear = rec.hasYear ? rec.year : fresh <= 2 ? nowYear : 1900
+        const entry: K4Entry = {
+          vod,
+          effYear,
+          date: rec.date,
+          fresh,
+          streamIdx,
+          itemIdx
+        }
+        const kept = byName.get(nk)
+        if (kept) {
+          if (!kept.vod.score && vod.score) kept.vod.score = vod.score
+          if (!kept.vod.year && vod.year) kept.vod.year = vod.year
+          if (!kept.vod.remarks && vod.remarks) kept.vod.remarks = vod.remarks
+          if (effYear > kept.effYear) kept.effYear = effYear
+          if (entry.date > kept.date) kept.date = entry.date
+          if (fresh < kept.fresh) {
+            kept.fresh = fresh
+            kept.streamIdx = streamIdx
+            kept.itemIdx = itemIdx
+          }
+          seenItem.add(ik)
+          continue
+        }
+        seenItem.add(ik)
+        byName.set(nk, entry)
+        entries.push(entry)
+      }
+    })
+
+    entries.sort(
+      (a, b) =>
+        b.effYear - a.effYear ||
+        b.date - a.date ||
+        a.fresh - b.fresh ||
+        a.streamIdx - b.streamIdx ||
+        a.itemIdx - b.itemIdx
+    )
+    return entries.map((e) => e.vod)
+  })
+
+  const start = Math.max(0, page) * K4_NEWEST_PAGE_SIZE
+  return {
+    items: pool.slice(start, start + K4_NEWEST_PAGE_SIZE),
+    hasMore: pool.length > start + K4_NEWEST_PAGE_SIZE
+  }
+}
+
 /* ------------------------------------------------- 分类筛选（年份 / 地区 / 类型） */
 
 const FILTER_PAGE_SIZE = 36
@@ -1543,16 +1921,156 @@ async function buildFilteredPool(bucket: FilterCat, filter: CatFilter): Promise<
   return collected.filter((v) => matchCatFilter(v, filter))
 }
 
+const CAT_NEWEST_STREAMS = 12
+const CAT_NEWEST_PAGE_SIZE = 36
+const CAT_NEWEST_SOFT_WAIT = 6500
+
+/**
+ * 普通分类（电影/剧集/综艺/动漫/纪录片）按「最新」排序：
+ * 取各站对应大类里偏更新型的分类第一页，按年份/更新时间从新到旧重排后分页返回。
+ */
+async function categoryBaseNewestFeed(
+  bucket: FilterCat,
+  page: number
+): Promise<{ items: Vod[]; hasMore: boolean }> {
+  const pool = await cached(`catnew:${feedSeed}:${bucket}`, 4 * 60_000, async () => {
+    const sites = activeSites()
+      .slice(0, 6)
+      .filter((s) => s.kind !== 'bili' && s.kind !== 'm3u')
+    if (!sites.length) return [] as Vod[]
+
+    const siteStreams = await Promise.all(
+      sites.map(async (site) => {
+        const types = await k4WithTimeout(
+          siteClasses(site).catch(() => [] as SiteClass[]),
+          8000,
+          [] as SiteClass[]
+        )
+        const hasChild = new Set(types.map((t) => t.pid))
+        const leaves = types.filter(
+          (t) => !hasChild.has(t.id) && catOf(t.name) === bucket && !/(伦理|倫理)/.test(t.name)
+        )
+        const picked = leaves.length
+          ? leaves
+          : types.filter((t) => catOf(t.name) === bucket && !/(伦理|倫理)/.test(t.name))
+        return picked.map((t) => ({ site, typeId: t.id, fresh: k4FreshnessOfTypeName(t.name) }))
+      })
+    )
+    const streamPicks = shuffled(siteStreams.flat(), feedSeed + bucket.length * 977)
+      .sort((a, b) => a.fresh - b.fresh)
+      .slice(0, CAT_NEWEST_STREAMS)
+    if (!streamPicks.length) return [] as Vod[]
+
+    const got: (Vod[] | null)[] = new Array(streamPicks.length).fill(null)
+    const tasks = streamPicks.map((st, wi) =>
+      cached(`cat:${st.site.id}:${st.typeId}:1`, 5 * 60_000, () =>
+        listSiteAny(st.site, 1, st.typeId, 12000)
+      )
+        .then((list) => {
+          got[wi] = list
+        })
+        .catch(() => {
+          got[wi] = []
+        })
+    )
+    await Promise.race([
+      Promise.all(tasks),
+      new Promise((r) => setTimeout(r, CAT_NEWEST_SOFT_WAIT))
+    ])
+
+    interface CatEntry {
+      vod: Vod
+      effYear: number
+      date: number
+      fresh: number
+      streamIdx: number
+      itemIdx: number
+    }
+    const entries: CatEntry[] = []
+    const seenItem = new Set<string>()
+    const byName = new Map<string, CatEntry>()
+    const nowYear = new Date().getFullYear()
+
+    streamPicks.forEach((st, streamIdx) => {
+      const list = got[streamIdx] ?? []
+      const fresh = st.fresh
+      for (let itemIdx = 0; itemIdx < Math.min(list.length, 24); itemIdx++) {
+        const vod = list[itemIdx]
+        if (!vod.pic) continue
+        if (isAdult(vod)) continue
+        const ik = `${vod.siteId}-${vod.vodId}`
+        if (seenItem.has(ik)) continue
+        let nk = nameKey(vod.name)
+        if (vod.year) nk += `#${vod.year}`
+        if (!nk) continue
+        const rec = k4RecencyOf(vod)
+        const effYear = rec.hasYear ? rec.year : fresh <= 2 ? nowYear : 1900
+        const entry: CatEntry = {
+          vod,
+          effYear,
+          date: rec.date,
+          fresh,
+          streamIdx,
+          itemIdx
+        }
+        const kept = byName.get(nk)
+        if (kept) {
+          if (!kept.vod.score && vod.score) kept.vod.score = vod.score
+          if (!kept.vod.year && vod.year) kept.vod.year = vod.year
+          if (!kept.vod.remarks && vod.remarks) kept.vod.remarks = vod.remarks
+          if (effYear > kept.effYear) kept.effYear = effYear
+          if (entry.date > kept.date) kept.date = entry.date
+          if (fresh < kept.fresh) {
+            kept.fresh = fresh
+            kept.streamIdx = streamIdx
+            kept.itemIdx = itemIdx
+          }
+          seenItem.add(ik)
+          continue
+        }
+        seenItem.add(ik)
+        byName.set(nk, entry)
+        entries.push(entry)
+      }
+    })
+
+    entries.sort(
+      (a, b) =>
+        b.effYear - a.effYear ||
+        b.date - a.date ||
+        a.fresh - b.fresh ||
+        a.streamIdx - b.streamIdx ||
+        a.itemIdx - b.itemIdx
+    )
+    return entries.map((e) => e.vod)
+  })
+
+  const start = Math.max(0, page) * CAT_NEWEST_PAGE_SIZE
+  return {
+    items: pool.slice(start, start + CAT_NEWEST_PAGE_SIZE),
+    hasMore: pool.length > start + CAT_NEWEST_PAGE_SIZE
+  }
+}
+
 async function categoryFilteredFeed(
   bucket: FilterCat,
   page: number,
-  filter: CatFilter
+  filter: CatFilter,
+  sort: K4Sort = 'default'
 ): Promise<{ items: Vod[]; hasMore: boolean }> {
   const sig = `${filter.year}|${filter.region}|${filter.genre}`
   const pool = await cached(`catfilter:${bucket}:${sig}`, 10 * 60_000, () =>
     buildFilteredPool(bucket, filter)
   )
-  const ordered = shuffled(pool, feedSeed)
+  let ordered: Vod[]
+  if (sort === 'newest') {
+    ordered = pool
+      .map((vod, idx) => ({ vod, rec: k4RecencyOf(vod), idx }))
+      .sort((a, b) => b.rec.year - a.rec.year || b.rec.date - a.rec.date || a.idx - b.idx)
+      .map((x) => x.vod)
+  } else {
+    ordered = shuffled(pool, feedSeed)
+  }
   const start = Math.max(0, page) * FILTER_PAGE_SIZE
   return {
     items: ordered.slice(start, start + FILTER_PAGE_SIZE),
@@ -1566,9 +2084,24 @@ export async function categoryFeed(
   rawFilter?: Partial<CatFilter>
 ): Promise<{ items: Vod[]; hasMore: boolean }> {
   const filter = normalizeCatFilter(rawFilter)
-  if (isFilterCat(bucket) && catFilterActive(filter)) {
-    return categoryFilteredFeed(bucket, Math.max(0, Math.floor(page)), filter)
+  const sort: K4Sort = filter.k4sort ?? 'default'
+  const pg = Math.max(0, Math.floor(page))
+  if (bucket === '4k') {
+    const kind = isK4Kind(rawFilter?.k4type) ? rawFilter.k4type : 'all'
+    if (sort === 'newest') return category4kNewestFeed(kind, pg)
+    return category4kFeed(pg, kind)
   }
+  if (filter.only4k) {
+    // 4K 开关只作用于电影/剧集/综艺/动漫/纪录片五个分类
+    if (!isFilterCat(bucket)) return { items: [], hasMore: false }
+    const extra = catFilterActive(filter) ? filter : undefined
+    if (sort === 'newest') return category4kNewestFeed(bucket, pg, extra)
+    return category4kFeed(pg, bucket, extra)
+  }
+  if (isFilterCat(bucket) && catFilterActive(filter)) {
+    return categoryFilteredFeed(bucket, pg, filter, sort)
+  }
+  if (isFilterCat(bucket) && sort === 'newest') return categoryBaseNewestFeed(bucket, pg)
   return categoryBaseFeed(bucket, page)
 }
 
@@ -2350,16 +2883,46 @@ let mixRefreshing = false
 /** 同一批片单只允许一个构建在跑：开机预热和首页同时请求时共用同一个 Promise，别把采集站打两遍 */
 const mixInflight = new Map<string, Promise<Vod[]>>()
 
-export async function curatedMixPicks(n = 24, salt = 0): Promise<Vod[]> {
+/** 4K 开关下的「精选口碑好片」：先取 4K 片池，口碑片单命中的排前面，其余按最新补位 */
+async function build4kCuratedMix(n: number, salt: number): Promise<Vod[]> {
+  const pages = await Promise.all([0, 1, 2].map((p) => category4kNewestFeed('all', p)))
+  const seen = new Set<string>()
+  const all: Vod[] = []
+  for (const res of pages) {
+    for (const v of res.items) {
+      if (!v.pic || isAdult(v)) continue
+      const ik = `${v.siteId}-${v.vodId}`
+      if (seen.has(ik)) continue
+      seen.add(ik)
+      all.push(v)
+    }
+  }
+  const curated: Vod[] = []
+  const rest: Vod[] = []
+  for (const v of all) {
+    if (curatedRank(v.name) >= 0) curated.push(v)
+    else rest.push(v)
+  }
+  curated.sort((a, b) => curatedRank(a.name) - curatedRank(b.name))
+  const seed = Math.floor(Date.now() / (10 * 60_000)) * 37 + salt * 911
+  return [...curated, ...shuffled(rest, seed)].slice(0, n)
+}
+
+export async function curatedMixPicks(n = 24, salt = 0, only4k = false): Promise<Vod[]> {
   const slot = Math.floor(Date.now() / (10 * 60_000))
   const seed = slot * 37 + salt * 911
-  const key = `mix:${n}:${seed}`
+  const key = `mix:${only4k ? '4k:' : ''}${n}:${seed}`
   const hit = mixCache.get(key)
   if (hit && Date.now() - hit.at < MIX_TTL) return hit.data
   const running = mixInflight.get(key)
   if (running) return running
 
   const task = (async (): Promise<Vod[]> => {
+    if (only4k) {
+      const list = await build4kCuratedMix(n, salt)
+      mixCache.set(key, { at: Date.now(), data: list })
+      return list
+    }
     // 上次开机算好的同一批片单：先秒开显示（海报也都还在本地缓存里），后台再慢慢换新的
     if (!mixRefreshing && salt === 0) {
       const disk = readMixDisk()
@@ -3177,16 +3740,16 @@ export async function categoryHero(cat: string): Promise<TodayPicks | null> {
   return todayResult(built)
 }
 
-/** 五个榜单：预热就按这个顺序来 */
-const WARM_CATS: CatKey[] = ['movie', 'tv', 'show', 'anime', 'doc']
+/** 六个榜单：预热就按这个顺序来（4K 放最后，不抢首屏首页的采集站请求） */
+const WARM_CATS: CatKey[] = ['movie', 'tv', 'show', 'anime', 'doc', '4k']
 
 /**
- * 提前把五个榜单的第一页全拉进缓存。
+ * 提前把六个榜单的第一页全拉进缓存。
  * 启动后后台跑一遍，用户切到哪个分类都是秒出，顺便把这一页的评分排进预热队列。
  */
 export async function warmFeeds(onItems?: (list: Vod[]) => void): Promise<void> {
   if (!activeSites().length) return
-  // 五个分类同时开跑，但各错开 350ms，既不串行等二十秒，也不会一瞬间打满采集站
+  // 六个分类同时开跑，但各错开 350ms，既不串行等二十秒，也不会一瞬间打满采集站
   await Promise.all(
     WARM_CATS.map(async (cat, i) => {
       if (i > 0) await new Promise((r) => setTimeout(r, i * 350))

@@ -26,6 +26,8 @@ files:
   - '!build/danmu/**'
   - '!build/ipcovers/**'
   - '!build/spider-runtime/**'
+  - '!build/py-runtime/**'
+  - '!build/python-host.py'
 
 asar: true
 
@@ -58,6 +60,11 @@ extraResources:
   # TVBox Java Spider 运行时：apiserver.jar + dex2jar，用于 csp_ 类爬虫源
   - from: build/spider-runtime
     to: spider-runtime
+  # Python 片源运行时：嵌入式 Python 3.12 + 依赖 + TVBox type=3 宿主
+  - from: build/python-host.py
+    to: python-host.py
+  - from: build/py-runtime
+    to: py-runtime
 
 win:
   icon: build/icon.ico

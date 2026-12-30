@@ -12,7 +12,6 @@ import type {
   CacheUsage,
   P2POffer,
   P2PPeer,
-  ReleaseItem,
   ReleaseList,
   ReleaseRepo,
   SourceHealthReport
@@ -28,6 +27,7 @@ import {
   syncSub,
   toggleSub,
   toggleSubHidden,
+  toggleSubSite,
   updateSettings,
   useStore
 } from '@/store'
@@ -137,155 +137,182 @@ function fmtDay(iso?: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** 更新简介太长，收起时只留第一句摘要（「本版改动」这类小标题不掺进摘要里） */
-function briefOf(notes: string): string {
-  const lines = notes.split('\n').map((l) => l.trim()).filter(Boolean)
-  const heading = (s: string): boolean => s.replace(/^·\s*/, '').length <= 14 && !/[。，：]/.test(s)
-  const pick = lines.find((l) => !heading(l)) ?? lines[0] ?? ''
-  const one = pick.replace(/^·\s*/, '')
-  return one.length > 88 ? `${one.slice(0, 88).trimEnd()}…` : one
+/** 把 release 正文按「小标题 / 条目 / 段落」排版成和更新说明一致的样子 */
+function ReleaseNotes({ text }: { text: string }): JSX.Element {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  return (
+    <div className="rel-note-body">
+      {lines.map((raw, i) => {
+        const line = raw.trim()
+        if (!line) return <div key={i} className="rel-note-gap" />
+        const bullet = line.match(/^[·•\-*]\s*(.+)$/)
+        if (bullet) {
+          return (
+            <div key={i} className="rel-note-li">
+              <span className="rel-note-bullet" aria-hidden="true">•</span>
+              <span>{bullet[1]}</span>
+            </div>
+          )
+        }
+        const heading = line.length <= 18 && !/[。，：:；;]/.test(line)
+        return (
+          <div key={i} className={heading ? 'rel-note-h' : 'rel-note-p'}>
+            {line}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /**
- * 一个平台的全部版本：一行一版，下载 / 复制链接 / 扫码。
- *
- * 默认只展示最新版，其余收进「展开其余 N 个版本」。
- * 链接复制的是镜像地址：国内电脑和手机多半打不开 github.com，
- * 走 gh-proxy 直接就能下。
+ * 某个平台的全部版本：左侧版本号列表，右侧当前选中版本的说明与下载按钮。
  */
-function ReleaseGroup({
-  label,
+function ReleaseExplorer({
+  platform,
   data,
-  withQr
+  currentVersion
 }: {
-  label: string
+  platform: ReleaseRepo
   data: ReleaseList | null
-  withQr: boolean
+  currentVersion?: string
 }): JSX.Element {
-  const [open, setOpen] = useState(false)
+  const items = data?.items ?? []
+  const [activeTag, setActiveTag] = useState('')
+  const [copiedTag, setCopiedTag] = useState('')
   const [qrAt, setQrAt] = useState<string | null>(null)
-  const [copiedAt, setCopiedAt] = useState('')
-  const [notesAt, setNotesAt] = useState('')
   const timer = useRef(0)
+  const withQr = platform === 'phone'
 
   useEffect(() => {
     return () => window.clearTimeout(timer.current)
   }, [])
 
-  const items = data?.items ?? []
-  /* 默认只摆最新一版，其余收在「展开其余 N 个版本」里 */
-  const head = items.slice(0, 1)
-  const rest = items.slice(1)
+  useEffect(() => {
+    setActiveTag((cur) => (cur && items.some((it) => it.tag === cur) ? cur : items[0]?.tag ?? ''))
+    setCopiedTag('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data])
+
+  const active = items.find((it) => it.tag === activeTag) ?? items[0] ?? null
+  const qrItem = items.find((it) => it.tag === qrAt)
+
+  if (!active) {
+    return (
+      <div className="rel-explorer is-empty">
+        <div className="rel-empty-box">
+          <div className="rel-empty-title">{data ? '查询失败' : '正在查询版本列表…'}</div>
+          <div className="rel-empty-desc">
+            {data ? data.error || '没有可下载的版本' : '正在向 GitHub 要版本列表'}
+          </div>
+          {data?.pageUrl ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ marginTop: 10 }}
+              onClick={() => void window.api.openExternal(data.pageUrl)}
+            >
+              去仓库
+            </button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
+  const isLatest = items[0]?.tag === active.tag
+  const beta = /(?:beta|rc|alpha|pre)/i.test(active.tag)
+  const meta = [
+    active.publishedAt ? `发布日期：${fmtDay(active.publishedAt)}` : '',
+    `${beta ? 'beta' : 'stable'} 渠道`,
+    platform === 'pc' && currentVersion ? `当前版本 v${currentVersion}` : '',
+    fmtMb(active.size),
+    typeof active.downloads === 'number' ? `下载 ${active.downloads} 次` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   async function copy(tag: string, url: string): Promise<void> {
     const ok = await window.api.copyText(mirrorOf(url))
     if (!ok) return
-    setCopiedAt(tag)
+    setCopiedTag(tag)
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setCopiedAt(''), 1600)
+    timer.current = window.setTimeout(() => setCopiedTag(''), 1600)
   }
 
-  function rows(list: ReleaseItem[], markFirst: boolean): JSX.Element[] {
-    return list.map((it, i) => (
-      <div className="rel-item" key={it.tag}>
-        <div className="kv rel-row">
-          <div className="kv-key">
-            <span className="mono rel-tag">{it.tag}</span>
-            {markFirst && i === 0 ? <span className="rel-new">最新</span> : null}
-          </div>
-          <div className="kv-value">
-            {typeof it.downloads === 'number' ? (
-              <span
-                className="muted rel-dl"
-                title="GitHub Release 附件的累计下载次数，只能看版本分布，不等于独立用户数"
-              >
-                下载 {it.downloads} 次
-              </span>
-            ) : null}
-            <span className="muted rel-size">{fmtMb(it.size)}</span>
-            <span className="muted rel-date">{fmtDay(it.publishedAt)}</span>
+  return (
+    <div className="rel-explorer">
+      <aside className="rel-ver-list" role="listbox" aria-label="版本列表">
+        {items.map((it, i) => (
+          <button
+            key={it.tag}
+            type="button"
+            role="option"
+            aria-selected={it.tag === active.tag}
+            className={`rel-ver-item${it.tag === active.tag ? ' is-active' : ''}`}
+            onClick={() => {
+              setActiveTag(it.tag)
+              setCopiedTag('')
+            }}
+          >
+            <span className="mono rel-ver-tag">{it.tag}</span>
+            {i === 0 ? <span className="rel-new">最新</span> : null}
+          </button>
+        ))}
+      </aside>
+
+      <section className="rel-detail">
+        <div className="rel-detail-top">
+          <div className="rel-detail-titlerow">
+            <h4 className="rel-detail-title">
+              <span>{isLatest ? '最新版本' : '历史版本'}</span>
+              <span className="mono">{active.tag}</span>
+            </h4>
+            <div className="rel-detail-actions">
             <button
               type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => void window.api.openExternal(mirrorOf(it.assetUrl))}
+              className="btn btn-primary rel-act-dl"
+              onClick={() => void window.api.openExternal(mirrorOf(active.assetUrl))}
             >
-              <Icon name="download" size={13} /> 下载
+              <Icon name="download" size={14} />
+              <span>下载</span>
             </button>
             <button
               type="button"
-              className="btn btn-sm rel-copy"
-              title={mirrorOf(it.assetUrl)}
-              onClick={() => void copy(it.tag, it.assetUrl)}
+              className="btn rel-act-copy"
+              title={mirrorOf(active.assetUrl)}
+              onClick={() => void copy(active.tag, active.assetUrl)}
             >
-              {copiedAt === it.tag ? '已复制' : '复制链接'}
+              {copiedTag === active.tag ? '已复制' : '复制链接'}
             </button>
             {withQr ? (
               <button
                 type="button"
-                className="btn btn-sm rel-qr"
+                className="btn rel-act-qr"
                 title="手机扫码直接下载"
-                onClick={() => setQrAt(it.tag)}
+                aria-label="手机扫码直接下载"
+                onClick={() => setQrAt(active.tag)}
               >
-                <Icon name="qr" size={13} /> 扫码
+                <Icon name="qr" size={14} />
               </button>
             ) : null}
+            </div>
           </div>
+          <div className="rel-detail-meta">{meta}</div>
         </div>
-        {it.notes ? (
-          <p
-            className={'rel-notes' + (notesAt === it.tag ? ' is-open' : '')}
-            title={notesAt === it.tag ? '点一下收起' : '点一下看完整更新说明'}
-            onClick={() => setNotesAt(notesAt === it.tag ? '' : it.tag)}
-          >
-            {notesAt === it.tag ? it.notes : briefOf(it.notes)}
-          </p>
-        ) : null}
-      </div>
-    ))
-  }
 
-  const qrItem = items.find((it) => it.tag === qrAt)
-
-  return (
-    <div className="rel-group">
-      <div className="rel-head">
-        <span className="rel-name">{label}</span>
-        {items.length ? <span className="muted">{items.length} 个版本</span> : null}
-        {items.length && rest.length ? (
-          <button
-            type="button"
-            className="rel-more rel-more-inline"
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? '收起' : `展开其余 ${rest.length} 个版本`}
-          </button>
-        ) : null}
-      </div>
-      {items.length ? (
-        <>
-          {rows(head, true)}
-          {open ? rows(rest, false) : null}
-        </>
-      ) : (
-        <div className="kv rel-row">
-          <div className="kv-key muted">{data ? '查询失败' : '查询中…'}</div>
-          <div className="kv-value muted">
-            {data ? data.error || '没有可下载的版本' : '正在向 GitHub 要版本列表'}
-            {data?.pageUrl ? (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void window.api.openExternal(data.pageUrl)}
-              >
-                去仓库
-              </button>
-            ) : null}
-          </div>
+        <div className="rel-detail-notes" role="document">
+          {active.notes?.trim() ? (
+            <ReleaseNotes text={active.notes} />
+          ) : (
+            <span className="rel-note-empty">这个版本没有填写更新说明。</span>
+          )}
         </div>
-      )}
-      {qrItem ? (
+      </section>
+
+      {withQr && qrItem ? (
         <QrDialog
-          label={label}
+          label="安卓融合端 · 兼容平板与手机"
           tag={qrItem.tag}
           assetUrl={qrItem.assetUrl}
           onClose={() => setQrAt(null)}
@@ -374,7 +401,7 @@ function HealthPanel(): JSX.Element {
                 ? `测活 ${stat.probeMs}ms`
                 : '测活通过'
               : ''
-            const kindTag = s.kind === 'jar' ? 'Spider' : s.kind === 'html' ? '网页' : ''
+            const kindTag = s.kind === 'jar' ? 'Spider' : s.kind === 'html' ? '网页' : s.kind === 'python' ? 'Python' : ''
             const probeAt = new Date(report.at).toLocaleString('zh-CN', { hour12: false })
             return (
               <span
@@ -720,8 +747,8 @@ const SETTINGS_SECTIONS: {
     id: 'releases',
     group: 'version',
     title: '全部版本',
-    desc: '电脑端、安卓各版本都在这儿，复制链接直接能下',
-    keywords: '版本 下载 更新 安卓 手机 平板 pc github release 二维码'
+    desc: '电脑端、安卓、TV 各版本都在这儿，复制链接直接能下',
+    keywords: '版本 下载 更新 安卓 手机 平板 tv 电视 pc github release 二维码'
   }
 ]
 
@@ -767,6 +794,8 @@ export function Settings(): JSX.Element {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
+  const [openSubSites, setOpenSubSites] = useState('')
+  const [siteQuery, setSiteQuery] = useState('')
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId>(() => {
     try {
       const saved = localStorage.getItem('moviesmx.settingsGroup')
@@ -815,17 +844,19 @@ export function Settings(): JSX.Element {
   const [tmdbDraft, setTmdbDraft] = useState(settings.tmdbApiKey ?? '')
   const [tmdbNote, setTmdbNote] = useState('')
 
-  /* 全部版本：电脑端 + 安卓融合端，进页面就查，不写死版本号 */
+  /* 全部版本：电脑端 + 安卓融合端 + TV 端，进页面就查，不写死版本号 */
   const [rel, setRel] = useState<Record<ReleaseRepo, ReleaseList | null>>({
     pc: null,
-    phone: null
+    phone: null,
+    tv: null
   })
   const [relBusy, setRelBusy] = useState(false)
+  const [relTab, setRelTab] = useState<ReleaseRepo>('pc')
 
   const loadReleases = useCallback(async (force = false): Promise<void> => {
     setRelBusy(true)
     await Promise.all(
-      (['pc', 'phone'] as ReleaseRepo[]).map(async (k) => {
+      (['pc', 'phone', 'tv'] as ReleaseRepo[]).map(async (k) => {
         try {
           const list = await window.api.update.releases(k, force)
           setRel((prev) => ({ ...prev, [k]: list }))
@@ -1015,7 +1046,7 @@ export function Settings(): JSX.Element {
           <section className={secClass('add-sub')} style={secStyle('add-sub')}>
             <div className="section-head">
               <h3 className="section-title">添加订阅</h3>
-          <span className="section-more muted">支持 TVBox 整包/多仓 JSON、苹果CMS（JSON/XML）接口、M3U 点播、猫源 .js.md5、JS 脚本、Java Spider、网页规则站，可粘贴配置内容或多行地址批量添加；暂不支持 Python .py 规则源、需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫</span>
+          <span className="section-more muted">支持 TVBox 整包/多仓 JSON、苹果CMS（JSON/XML）接口、M3U 点播、猫源 .js.md5、JS 脚本、Java Spider、Python .py 脚本源（type=3）、网页规则站，可粘贴配置内容或多行地址批量添加；不支持需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫</span>
         </div>
         <div className="panel">
           <div className="form-row">
@@ -1044,7 +1075,7 @@ export function Settings(): JSX.Element {
             </button>
           </div>
           <p className="muted kv-hint" style={{ margin: '0 16px 14px' }}>
-            暂不支持：Python .py 规则源、需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫。导入后会自动跳过不支持的站点并显示「跳过 N」。
+            暂不支持：需要解析接口的源、Wex/Guard 等专用 csp_* 爬虫。导入后会自动跳过不支持的站点并显示「跳过 N」。
           </p>
         </div>
       </section>
@@ -1116,6 +1147,19 @@ export function Settings(): JSX.Element {
                   </div>
                 </div>
                 <div className="sub-actions">
+                  {sub.sites.length > 1 ? (
+                    <button
+                      type="button"
+                      className={`btn btn-sm${openSubSites === sub.id ? ' btn-primary' : ''}`}
+                      title="展开/收起这个订阅下的所有子站点，可单独关闭不想要的源"
+                      onClick={() => {
+                        setSiteQuery('')
+                        setOpenSubSites((v) => (v === sub.id ? '' : sub.id))
+                      }}
+                    >
+                      <Icon name="filter" size={13} /> 站点
+                    </button>
+                  ) : null}
                   {sub.sourceType === 'catpaw' ? (
                     <button
                       type="button"
@@ -1163,6 +1207,47 @@ export function Settings(): JSX.Element {
                     <Icon name="trash" size={13} /> 删除
                   </button>
                 </div>
+                {openSubSites === sub.id ? (
+                  <div className="sub-sites-panel">
+                    <div className="sub-sites-head">
+                      <span className="sub-sites-title">
+                        子站点管理 · 已启用 {usable} / {sub.sites.length}
+                      </span>
+                      <input
+                        className="sub-sites-filter"
+                        value={siteQuery}
+                        placeholder="搜索站点名，例如 课堂、哔哩"
+                        onChange={(e) => setSiteQuery(e.target.value)}
+                      />
+                      <span className="muted sub-sites-tip">关闭后不参与搜索和首页，重新同步也不会被打开</span>
+                    </div>
+                    <div className="sub-sites-grid">
+                      {sub.sites
+                        .filter((s) => !siteQuery.trim() || s.name.toLowerCase().includes(siteQuery.trim().toLowerCase()))
+                        .map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            role="switch"
+                            aria-checked={s.enabled}
+                            disabled={!!s.disabledReason || busy === `site:${s.id}`}
+                            className={`sub-site-item${s.enabled ? ' on' : ''}${s.disabledReason ? ' skip' : ''}`}
+                            title={s.disabledReason ? `暂不支持：${s.disabledReason}` : `${s.name}：点击${s.enabled ? '关闭' : '启用'}`}
+                            onClick={() => {
+                              setBusy(`site:${s.id}`)
+                              void toggleSubSite(sub.id, s.id, !s.enabled)
+                                .catch((e: unknown) => window.alert(`切换站点失败：${String((e as Error)?.message || e)}`))
+                                .finally(() => setBusy(''))
+                            }}
+                          >
+                            <span className="sub-site-dot" />
+                            <span className="sub-site-name">{s.name}</span>
+                            {s.disabledReason ? <span className="sub-site-tag">跳过</span> : !s.enabled ? <span className="sub-site-tag">已关</span> : null}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
               )
             })}
@@ -1417,7 +1502,7 @@ export function Settings(): JSX.Element {
         <div className="section-head">
           <h3 className="section-title">全部版本</h3>
           <span className="section-more muted">
-            电脑端、安卓融合端都在这儿，平板与手机通用，复制链接直接能下
+            按 Windows / 安卓版 / TV 版分类查看全部历史版本，平板与手机通用，复制链接直接能下
           </span>
           <button
             type="button"
@@ -1429,29 +1514,62 @@ export function Settings(): JSX.Element {
           </button>
         </div>
         <div className="panel rel-panel">
-          <div className="rel-fold-head is-open is-static">
-            <span className="rel-fold-title">
-              <Icon name="download" size={14} /> 最新安装包
+          <div className="rel-cat-bar">
+            <span className="rel-cat-bar-title">
+              <Icon name="download" size={14} /> 版本分类
             </span>
-            <span className="rel-fold-tags">
-              <span className="rel-latest-pill">
-                Windows
-                <span className="mono">
+            <div className="rel-cat-btns" role="tablist" aria-label="版本分类">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={relTab === 'pc'}
+                className={`rel-cat-btn${relTab === 'pc' ? ' is-active' : ''}`}
+                onClick={() => setRelTab('pc')}
+              >
+                <Icon name="monitor" size={15} />
+                <span>Windows</span>
+                <span className="mono rel-cat-ver">
                   {rel.pc?.items?.[0]?.tag ?? (rel.pc ? '—' : '查询中…')}
                 </span>
-              </span>
-              <span className="rel-latest-pill">
-                安卓融合端
-                <span className="mono">
+                {rel.pc?.items?.length ? <span className="rel-cat-count">{rel.pc.items.length}</span> : null}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={relTab === 'phone'}
+                className={`rel-cat-btn${relTab === 'phone' ? ' is-active' : ''}`}
+                onClick={() => setRelTab('phone')}
+              >
+                <Icon name="qr" size={15} />
+                <span>安卓版</span>
+                <span className="mono rel-cat-ver">
                   {rel.phone?.items?.[0]?.tag ?? (rel.phone ? '—' : '查询中…')}
                 </span>
-              </span>
-            </span>
+                {rel.phone?.items?.length ? <span className="rel-cat-count">{rel.phone.items.length}</span> : null}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={relTab === 'tv'}
+                className={`rel-cat-btn${relTab === 'tv' ? ' is-active' : ''}`}
+                onClick={() => setRelTab('tv')}
+              >
+                <Icon name="tv" size={15} />
+                <span>TV版</span>
+                <span className="mono rel-cat-ver">
+                  {rel.tv?.items?.[0]?.tag ?? (rel.tv ? '—' : '查询中…')}
+                </span>
+                {rel.tv?.items?.length ? <span className="rel-cat-count">{rel.tv.items.length}</span> : null}
+              </button>
+            </div>
+            <span className="rel-cat-hint muted">选择平台查看全部历史版本</span>
           </div>
-          <div className="rel-fold-body">
-            <ReleaseGroup label="电脑端 · Windows" data={rel.pc} withQr={false} />
-            <ReleaseGroup label="安卓融合端 · 兼容平板与手机" data={rel.phone} withQr />
-          </div>
+          <ReleaseExplorer
+            key={relTab}
+            platform={relTab}
+            data={rel[relTab]}
+            currentVersion={relTab === 'pc' ? info?.version : undefined}
+          />
         </div>
       </section>
 

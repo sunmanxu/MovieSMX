@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { Vod } from '@shared/types'
+import { is4kSourceText } from '@shared/quality'
 import { useStore } from '@/store'
 import { Poster } from './Poster'
 import { specOf } from '@/lib/spec'
@@ -9,7 +10,9 @@ import { useDoubanMark } from './DoubanMarkMenu'
 export function VodCard({ vod, eager }: { vod: Vod; eager?: boolean }): JSX.Element {
   const to = `/detail/${encodeURIComponent(vod.siteId)}/${encodeURIComponent(vod.vodId)}`
   const showSpec = useStore((s) => s.settings.specBadges !== false)
-  const specs = showSpec ? specOf(vod.name, vod.remarks, vod.sub) : []
+  const qualityText = `${vod.name} ${vod.remarks ?? ''} ${vod.sub ?? ''}`
+  const k4Source = is4kSourceText(vod.siteName) && !/1080|720|标清/i.test(qualityText)
+  const specs = showSpec ? specOf(vod.name, vod.remarks, vod.sub, k4Source ? '4K' : '') : []
   const { openMenu } = useDoubanMark()
   // 顺带把这张卡的资料带到详情页，先铺版面再去补简介/选集
   return (

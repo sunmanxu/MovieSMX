@@ -1,7 +1,8 @@
-import { fork, type ChildProcess } from 'node:child_process'
+import { fork, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { app } from 'electron'
 import type { Episode, PlayLine, Site, Vod, VodDetail } from '@shared/types'
 import { fetchText, normalizePicUrl, parsePlayUrl, toVod, type RawVod } from './cms'
@@ -18,6 +19,7 @@ import { htmlDetail, htmlSearch } from './htmlRules'
 const runtimeRoot = () => join(dataDir(), 'runtime')
 const catPawRoot = () => join(runtimeRoot(), 'catpaw')
 const jsCacheRoot = () => join(runtimeRoot(), 'js')
+const pyCacheRoot = () => join(runtimeRoot(), 'py')
 
 function hashText(s: string): string {
   return createHash('sha1').update(s).digest('hex').slice(0, 16)
@@ -140,6 +142,245 @@ class JsHost {
   }
 }
 
+interface PyPendingCall {
+  resolve: (v: unknown) => void
+  reject: (e: Error) => void
+  timer: NodeJS.Timeout
+  action: string
+}
+
+interface PyHostEntry {
+  proc: ChildProcess
+  seq: number
+  pending: Map<number, PyPendingCall>
+  buf: string
+  ready: Promise<void>
+  scriptPath: string
+  ext: string
+  stderrTail: string
+}
+
+const pyHosts = new Map<string, PyHostEntry>()
+
+function pyRuntimeRoot(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'py-runtime') : join(app.getAppPath(), 'build', 'py-runtime')
+}
+
+function pyRuntimeExe(): string {
+  return join(pyRuntimeRoot(), process.platform === 'win32' ? 'python.exe' : 'bin/python3')
+}
+
+function pythonHostScript(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'python-host.py') : join(app.getAppPath(), 'build', 'python-host.py')
+}
+
+async function ensurePyScript(site: Site): Promise<{ path: string; sourceUrl: string }> {
+  const api = site.api.trim()
+  let localPath = ''
+  if (/^file:\/\//i.test(api)) {
+    try {
+      localPath = fileURLToPath(api)
+    } catch {
+      throw new Error('Python 片源地址不是有效的本地文件')
+    }
+  } else if (!/^https?:\/\//i.test(api) && /^[a-z]:[\\/]/i.test(api)) {
+    localPath = api
+  }
+  if (localPath) {
+    if (!existsSync(localPath)) throw new Error(`Python 片源文件不存在：${localPath}`)
+    const code = readFileSync(localPath, 'utf8')
+    if (!code.trim()) throw new Error('Python 片源脚本是空的')
+    const dir = join(pyCacheRoot(), `l_${hashText(code)}`)
+    const fileName = basename(localPath) || 'spider.py'
+    const path = join(dir, fileName)
+    if (!existsSync(path)) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path, code, 'utf8')
+    }
+    return { path, sourceUrl: api }
+  }
+  if (!/^https?:\/\//i.test(api)) throw new Error('Python 片源地址不是有效的网址或本地文件')
+  const dir = join(pyCacheRoot(), `r_${hashText(api)}`)
+  const path = join(dir, 'spider.py')
+  if (!existsSync(path)) {
+    mkdirSync(dir, { recursive: true })
+    const code = await fetchText(api, undefined, 25000)
+    if (!code.trim()) throw new Error('Python 片源脚本是空的')
+    writeFileSync(path, code, 'utf8')
+  }
+  return { path, sourceUrl: api }
+}
+
+function stopPythonHost(siteId: string): void {
+  const entry = pyHosts.get(siteId)
+  if (!entry) return
+  pyHosts.delete(siteId)
+  try {
+    entry.proc.kill()
+  } catch {
+    /* ignore */
+  }
+  for (const p of entry.pending.values()) {
+    clearTimeout(p.timer)
+    p.reject(new Error('Python 脚本宿主已停止'))
+  }
+  entry.pending.clear()
+}
+
+async function ensurePythonHost(site: Site): Promise<PyHostEntry> {
+  const ext = site.ext ?? ''
+  const cached = pyHosts.get(site.id)
+  if (cached && cached.ext === ext && cached.proc.exitCode === null) {
+    await cached.ready
+    return cached
+  }
+  if (cached) stopPythonHost(site.id)
+  const { path: scriptPath, sourceUrl } = await ensurePyScript(site)
+  const exe = pyRuntimeExe()
+  const host = pythonHostScript()
+  if (!existsSync(exe)) throw new Error(`Python 运行时缺失：${exe}`)
+  if (!existsSync(host)) throw new Error('Python 宿主脚本缺失，请重新安装')
+  const env = {
+    ...process.env,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
+    PYTHONUNBUFFERED: '1'
+  } as NodeJS.ProcessEnv
+  delete env.ELECTRON_RUN_AS_NODE
+  let resolveReady!: () => void
+  let rejectReady!: (e: Error) => void
+  const ready = new Promise<void>((res, rej) => {
+    resolveReady = res
+    rejectReady = rej
+  })
+  let settled = false
+  const proc = spawn(exe, ['-u', host, scriptPath], {
+    cwd: dirname(scriptPath),
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true
+  })
+  const entry: PyHostEntry = {
+    proc,
+    seq: 0,
+    pending: new Map(),
+    buf: '',
+    ready,
+    scriptPath,
+    ext,
+    stderrTail: ''
+  }
+  pyHosts.set(site.id, entry)
+  const bootTimer = setTimeout(() => {
+    if (!settled) {
+      settled = true
+      const tail = entry.stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ')
+      if (pyHosts.get(site.id) === entry) stopPythonHost(site.id)
+      rejectReady(new Error(`Python 脚本启动超时（20 秒）${tail ? `：${tail}` : ''}`))
+    }
+  }, 20000)
+  const failBoot = (err: Error): void => {
+    clearTimeout(bootTimer)
+    if (!settled) {
+      settled = true
+      rejectReady(err)
+    }
+  }
+  proc.stdout?.setEncoding('utf8')
+  proc.stdout?.on('data', (chunk: string) => {
+    entry.buf += chunk
+    let idx: number
+    while ((idx = entry.buf.indexOf('\n')) >= 0) {
+      const line = entry.buf.slice(0, idx).trim()
+      entry.buf = entry.buf.slice(idx + 1)
+      if (!line) continue
+      let msg: { type?: string; id?: number; ok?: boolean; data?: unknown; error?: string }
+      try {
+        msg = JSON.parse(line)
+      } catch {
+        continue
+      }
+      if (msg.type === 'boot') {
+        clearTimeout(bootTimer)
+        if (!settled) {
+          settled = true
+          resolveReady()
+        }
+        continue
+      }
+      if (msg.type === 'fatal') {
+        const tail = entry.stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ')
+        failBoot(new Error(`${msg.error || 'Python 脚本加载失败'}${tail && !String(msg.error || '').includes(tail) ? `：${tail}` : ''}`))
+        continue
+      }
+      if (typeof msg.id === 'number') {
+        const p = entry.pending.get(msg.id)
+        if (!p) continue
+        clearTimeout(p.timer)
+        entry.pending.delete(msg.id)
+        if (msg.ok) p.resolve(msg.data)
+        else {
+          const tail = entry.stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-1).join(' ')
+          p.reject(new Error(msg.error || tail || `Python 脚本 ${p.action} 执行失败`))
+        }
+      }
+    }
+  })
+  proc.stderr?.setEncoding('utf8')
+  proc.stderr?.on('data', (chunk: string) => {
+    entry.stderrTail = (entry.stderrTail + chunk).slice(-8000)
+  })
+  proc.on('exit', () => {
+    if (pyHosts.get(site.id) === entry) pyHosts.delete(site.id)
+    const tail = entry.stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ')
+    failBoot(new Error(`Python 脚本进程意外退出${tail ? `：${tail}` : ''}`))
+    for (const p of entry.pending.values()) {
+      clearTimeout(p.timer)
+      p.reject(new Error(tail || 'Python 脚本进程已退出'))
+    }
+    entry.pending.clear()
+  })
+  proc.on('error', (e) => {
+    if (pyHosts.get(site.id) === entry) pyHosts.delete(site.id)
+    failBoot(new Error(`Python 运行时启动失败：${e.message}`))
+  })
+  try {
+    await ready
+  } catch (err) {
+    if (pyHosts.get(site.id) === entry) stopPythonHost(site.id)
+    throw err
+  }
+  // sourceUrl 仅用于错误提示/日志，脚本本身不需要
+  void sourceUrl
+  return entry
+}
+
+async function callPython(
+  site: Site,
+  action: string,
+  params: Record<string, unknown>,
+  timeout = 30000
+): Promise<unknown> {
+  const entry = await ensurePythonHost(site)
+  const proc = entry.proc
+  if (!proc || proc.exitCode !== null || !proc.stdin?.writable) throw new Error('Python 脚本宿主未运行')
+  const id = ++entry.seq
+  return new Promise<unknown>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      entry.pending.delete(id)
+      reject(new Error(`Python 脚本执行超时（${Math.round(timeout / 1000)} 秒）`))
+    }, timeout + 5000)
+    entry.pending.set(id, { resolve, reject, timer, action })
+    try {
+      proc.stdin!.write(`${JSON.stringify({ id, action, params, ext: site.ext ?? '' })}\n`)
+    } catch {
+      clearTimeout(timer)
+      entry.pending.delete(id)
+      reject(new Error('发送到 Python 运行时失败'))
+    }
+  })
+}
+
 interface CatPawService {
   proc: ChildProcess
   port: number
@@ -162,6 +403,7 @@ function stopCatPaw(key: string): void {
 
 export function stopRuntimes(): void {
   jsHost.stop()
+  for (const key of [...pyHosts.keys()]) stopPythonHost(key)
   for (const key of [...catPawServices.keys()]) stopCatPaw(key)
   stopSpiderRuntimes()
 }
@@ -515,6 +757,10 @@ function normalizeDetail(data: unknown, site: Site): VodDetail | null {
 
 export async function runtimeClasses(site: Site): Promise<{ id: string; pid: string; name: string }[]> {
   if (site.kind === 'html') return []
+  if (site.kind === 'python') {
+    const data = await callPython(site, 'home', { filter: false }, 30000)
+    return normalizeClasses(data)
+  }
   if (site.kind === 'jar') {
     const data = await spiderRequest(site, 'home', {})
     return normalizeClasses(data)
@@ -531,6 +777,13 @@ export async function runtimeClasses(site: Site): Promise<{ id: string; pid: str
 
 export async function runtimeList(site: Site, pg: number, typeId?: string, timeout = 15000): Promise<Vod[]> {
   if (site.kind === 'html') return []
+  if (site.kind === 'python') {
+    const wait = Math.max(timeout, 30000)
+    const data = typeId
+      ? await callPython(site, 'category', { tid: typeId, pg, filter: false, extend: '' }, wait)
+      : await callPython(site, 'home', { filter: false }, wait)
+    return normalizeList(data, site)
+  }
   if (site.kind === 'jar') {
     const data = typeId
       ? await spiderRequest(site, 'category', { id: typeId, page: pg, filters: {} })
@@ -553,6 +806,10 @@ export async function runtimeList(site: Site, pg: number, typeId?: string, timeo
 
 export async function runtimeSearch(site: Site, wd: string, timeout = 12000): Promise<Vod[]> {
   if (site.kind === 'html') return htmlSearch(site, wd, timeout)
+  if (site.kind === 'python') {
+    const data = await callPython(site, 'search', { wd, quick: true, pg: 1 }, Math.max(timeout, 45000))
+    return normalizeList(data, site)
+  }
   if (site.kind === 'jar') {
     const data = await spiderRequest(site, 'search', { wd, pg: '1', quick: false })
     return normalizeList(data, site)
@@ -569,6 +826,10 @@ export async function runtimeSearch(site: Site, wd: string, timeout = 12000): Pr
 
 export async function runtimeDetail(site: Site, vodId: string): Promise<VodDetail | null> {
   if (site.kind === 'html') return htmlDetail(site, vodId)
+  if (site.kind === 'python') {
+    const data = await callPython(site, 'detail', { id: vodId }, 60000)
+    return normalizeDetail(data, site)
+  }
   if (site.kind === 'jar') {
     const data = await spiderRequest(site, 'detail', { id: vodId })
     return normalizeDetail(data, site)
@@ -583,10 +844,16 @@ export async function runtimeDetail(site: Site, vodId: string): Promise<VodDetai
   return normalizeDetail(data, site)
 }
 
-export async function runtimePlay(site: Site, flag: string, id: string): Promise<string> {
+export async function runtimePlay(
+  site: Site,
+  flag: string,
+  id: string
+): Promise<{ url: string; parse: number; kind: Site['kind'] }> {
   let data: unknown
   if (site.kind === 'html') throw new Error('网页规则站直接使用播放页地址，不需要脚本解析')
-  if (site.kind === 'jar') {
+  if (site.kind === 'python') {
+    data = await callPython(site, 'play', { flag, id, flags: '' }, 60000)
+  } else if (site.kind === 'jar') {
     data = await spiderRequest(site, 'play', { flag, id })
   } else if (site.kind === 'catpaw') {
     const parsed = parseCatPawApi(site.api)
@@ -599,8 +866,12 @@ export async function runtimePlay(site: Site, flag: string, id: string): Promise
   } else {
     data = await callJs(site, 'play', { flag, id, flags: [] })
   }
-  const d = data as { url?: string; data?: string } | string | null
-  const url = typeof d === 'string' ? d : d?.url || d?.data || ''
-  if (!url) throw new Error('片源没有返回播放地址')
-  return url
+  const d = data as { url?: string; data?: string; playUrl?: string; parse?: number; msg?: string } | string | null
+  const url = typeof d === 'string' ? d : d?.url || d?.data || d?.playUrl || ''
+  if (!url) {
+    const msg = typeof d === 'object' && d ? d.msg : ''
+    throw new Error(msg || '片源没有返回播放地址')
+  }
+  const parse = typeof d === 'object' && d ? Number(d.parse) || 0 : 0
+  return { url, parse, kind: site.kind }
 }

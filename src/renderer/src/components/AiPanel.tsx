@@ -103,6 +103,22 @@ export function AiPanel(): JSX.Element {
     }
   }
 
+  async function clearKey(): Promise<void> {
+    if (!editId || !editing?.hasKey) return
+    setBusy('clear')
+    setNote('')
+    try {
+      const c = await window.api.ai.setConfig({ id: editId, apiKey: '' })
+      window.dispatchEvent(new Event('moviesmx:ai-config'))
+      fill(c, editId)
+      setNote('已清除 Key，AI 搜索按钮会熄灭')
+    } catch (err) {
+      setNote((err as Error).message || '清除失败')
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function removeProfile(): Promise<void> {
     if (!editing || !cfg?.profiles || cfg.profiles.length <= 1) return
     if (!window.confirm(`删除模型配置「${editing.name}」？`)) return
@@ -282,6 +298,17 @@ export function AiPanel(): JSX.Element {
             placeholder={editing?.hasKey ? `已保存 ${editing.keyHint ?? '****'}（要换就直接覆盖）` : 'sk-...（本地 Ollama 可留空）'}
             onChange={(e) => setApiKey(e.target.value)}
           />
+          {!adding && editing?.hasKey ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy !== ''}
+              title="清除已保存的 API Key，AI 搜索按钮会回到熄灭状态"
+              onClick={() => void clearKey()}
+            >
+              <Icon name="close" size={13} /> 清除 Key
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-sm btn-primary"

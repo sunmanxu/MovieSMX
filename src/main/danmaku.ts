@@ -421,7 +421,7 @@ async function searchBangumi(keyword: string): Promise<BangumiSearchItem[]> {
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
-        'User-Agent': 'MovieSMX/1.3.5 (https://sunmanxu.cn)'
+        'User-Agent': 'MovieSMX/1.3.6 (https://sunmanxu.cn)'
       },
       body: JSON.stringify({
         keyword: key,

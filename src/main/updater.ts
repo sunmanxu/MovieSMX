@@ -734,7 +734,8 @@ export async function checkAndroidReleases(): Promise<ApkBundle> {
 
 const RELEASE_REPOS: Record<ReleaseRepo, string> = {
   pc: REPO,
-  phone: ANDROID_REPOS.phone
+  phone: ANDROID_REPOS.phone,
+  tv: 'sunmanxu/MovieSMX-TV'
 }
 
 /** 每个平台最多列这么多版，再多界面也没人翻 */

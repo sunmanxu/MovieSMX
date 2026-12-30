@@ -13,6 +13,7 @@ import type {
   Vod
 } from '@shared/types'
 import { healthLabel, healthScore, rankByHealth } from '@shared/health'
+import { is4kResolution } from '@shared/quality'
 import { Icon } from '@/components/Icon'
 import { Danmaku } from '@/components/Danmaku'
 import { PlayerBar, rememberTitleVolume } from '@/components/PlayerBar'
@@ -271,6 +272,8 @@ export function Player(): JSX.Element {
   const [drawer, setDrawer] = useState(false)
   /** 当前正在播放的直链（给进度条拖动预览用，不参与主播放器逻辑） */
   const [stream, setStream] = useState<{ url: string; referer?: string } | null>(null)
+  /** 实际解码分辨率：到 3840 宽才在顶栏亮 4K，别被线路名里的假 4K 骗了 */
+  const [actualRes, setActualRes] = useState<{ w: number; h: number } | null>(null)
   /** 选集排列：列表（显示每集标题）/ 宫格（原来的排列），记住上次选择 */
   const [epView, setEpView] = useState<'list' | 'grid'>(() => {
     try {
@@ -1324,6 +1327,37 @@ export function Player(): JSX.Element {
     }
   }, [art])
 
+  /* 读实际解码分辨率：换集/换源都得重新读，只在顶栏显示真实达到 4K 的片子 */
+  useEffect(() => {
+    if (!art) {
+      setActualRes(null)
+      return
+    }
+    const read = (): void => {
+      const v = art.video as HTMLVideoElement | undefined
+      if (!v || !v.videoWidth || !v.videoHeight) return
+      setActualRes((prev) =>
+        prev && prev.w === v.videoWidth && prev.h === v.videoHeight
+          ? prev
+          : { w: v.videoWidth, h: v.videoHeight }
+      )
+    }
+    read()
+    art.on('video:loadedmetadata', read)
+    art.on('video:canplay', read)
+    art.on('resize', read)
+    const vv = art.video as HTMLVideoElement | undefined
+    vv?.addEventListener('loadedmetadata', read)
+    vv?.addEventListener('resize', read)
+    return () => {
+      art.off('video:loadedmetadata', read)
+      art.off('video:canplay', read)
+      art.off('resize', read)
+      vv?.removeEventListener('loadedmetadata', read)
+      vv?.removeEventListener('resize', read)
+    }
+  }, [art])
+
   useEffect(() => {
     const title = detail?.name ?? nameFromUrl ?? ''
     window.api.tray.media({ title, sub: episode?.name ?? '', playing: trayPlaying })
@@ -2163,6 +2197,11 @@ export function Player(): JSX.Element {
         </button>
         <button type="button" className="player-title" title="查看影片详情" onClick={openDetail}>
           <span className="pt-name">{detail?.name ?? nameFromUrl ?? (error ? '加载失败' : '加载中')}</span>
+          {actualRes && is4kResolution(actualRes.w, actualRes.h) ? (
+            <span className="pt-4k" title={`实际分辨率 ${actualRes.w}×${actualRes.h}`}>
+              4K
+            </span>
+          ) : null}
           <span className="pt-sub">{episode?.name ?? ''}</span>
           <Icon name="chevron-right" size={14} className="pt-arrow" />
         </button>

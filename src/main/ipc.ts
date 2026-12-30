@@ -291,6 +291,11 @@ export function registerIpc(win: BrowserWindow): void {
     notifyLocalFollowChange()
     return r
   })
+  ipcMain.handle(IPC.subsToggleSite, (_e, subId: string, siteId: string, enabled: boolean) => {
+    const r = svc.toggleSubSite(subId, siteId, enabled)
+    notifyLocalFollowChange()
+    return r
+  })
   ipcMain.handle(IPC.subsHide, (_e, id: string, hidden: boolean) => svc.setSubHidden(id, Boolean(hidden)))
   ipcMain.handle(IPC.subsSync, async (_e, id: string) => {
     const r = await svc.syncSub(id)
@@ -320,7 +325,9 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(IPC.curated, (_e, bucket: CatKey, n: number, salt?: number) =>
     svc.curatedPicks(bucket, n, salt ?? 0)
   )
-  ipcMain.handle(IPC.curatedMix, (_e, n: number, salt?: number) => svc.curatedMixPicks(n, salt ?? 0))
+  ipcMain.handle(IPC.curatedMix, (_e, n: number, salt?: number, only4k?: boolean) =>
+    svc.curatedMixPicks(n, salt ?? 0, only4k === true)
+  )
   ipcMain.handle(IPC.todayPicks, () => svc.todayPicks())
   ipcMain.handle(IPC.categoryHero, (_e, cat: string) => svc.categoryHero(cat))
   ipcMain.handle(IPC.categoryRankings, (_e, cat: string) => svc.categoryRankings(cat))

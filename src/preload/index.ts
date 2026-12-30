@@ -18,6 +18,8 @@ const api = {
     add: (url: string, name?: string) => ipcRenderer.invoke(IPC.subsAdd, url, name),
     remove: (id: string) => ipcRenderer.invoke(IPC.subsRemove, id),
     toggle: (id: string, enabled: boolean) => ipcRenderer.invoke(IPC.subsToggle, id, enabled),
+    toggleSite: (subId: string, siteId: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC.subsToggleSite, subId, siteId, enabled),
     hide: (id: string, hidden: boolean) => ipcRenderer.invoke(IPC.subsHide, id, hidden),
     sync: (id: string) => ipcRenderer.invoke(IPC.subsSync, id),
     syncAll: () => ipcRenderer.invoke(IPC.subsSyncAll),
@@ -64,7 +66,8 @@ const api = {
   categoryReseed: () => ipcRenderer.invoke(IPC.categoryReseed),
   curated: (bucket: string, n: number, salt?: number) =>
     ipcRenderer.invoke(IPC.curated, bucket, n, salt ?? 0),
-  curatedMix: (n: number, salt?: number) => ipcRenderer.invoke(IPC.curatedMix, n, salt ?? 0),
+  curatedMix: (n: number, salt?: number, only4k?: boolean) =>
+    ipcRenderer.invoke(IPC.curatedMix, n, salt ?? 0, only4k === true),
   todayPicks: () => ipcRenderer.invoke(IPC.todayPicks),
   categoryHero: (cat: string) => ipcRenderer.invoke(IPC.categoryHero, cat),
   categoryRankings: (cat: string) => ipcRenderer.invoke(IPC.categoryRankings, cat),

@@ -23,15 +23,15 @@ export function isDirectMedia(url: string): boolean {
   try {
     const u = new URL(url)
     if (!/^https?:$/.test(u.protocol)) return false
-    return MEDIA_EXT.test(u.pathname)
+    return MEDIA_EXT.test(u.pathname) || /\.(m3u8|mp4|flv|mkv|ts)(?:[?#]|$)/i.test(u.hash)
   } catch {
     return false
   }
 }
 
-/** Java Spider 返回的带请求头（Referer/UA）地址会走本机 ApiServer 的流代理 */
+/** Java Spider 的流代理，或 Python Spider 自带的本地流代理（/s/<sid>、/pyproxy） */
 export function isLocalProxyStream(url: string): boolean {
-  return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/proxy\/stream(?:\?|$)/i.test(url)
+  return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\//i.test(url)
 }
 
 /** 从播放页 HTML 里捞直链：先认苹果CMS 的 player_aaaa，再退回全页正则 */
@@ -70,9 +70,14 @@ export async function resolvePlayUrl(raw: string, referer?: string): Promise<Res
       const id = u.searchParams.get('id') || ''
       if (!site || !id) return { ok: false, error: '片源播放参数不完整' }
       const { resolveRuntimePlay } = await import('./service')
-      const url = await resolveRuntimePlay(site, flag, id)
+      const info = await resolveRuntimePlay(site, flag, id)
+      const url = info.url
       if (!url) return { ok: false, error: '解析为空：片源没有返回播放地址' }
       if (isDirectMedia(url) || isLocalProxyStream(url)) return { ok: true, url, direct: true }
+      // Python 脚本 parse=0 返回的已经是解析好的真实流地址（有的 CDN 路径不带扩展名）
+      if (info.kind === 'python' && info.parse === 0 && /^https?:\/\//i.test(url)) {
+        return { ok: true, url, direct: true }
+      }
       // 有些蜘蛛返回的是解析页地址，再走一次页面抓直链
       return await resolvePlayUrl(url, referer)
     } catch (err) {

@@ -9,7 +9,7 @@ export interface Site {
   api: string
   enabled: boolean
   /** 站点类型：不填或 cms = 苹果 CMS JSON 接口；bili = B站适配；m3u = 点播 M3U；catvod/drpy/xbpq = JS 脚本源；catpaw = 猫源服务包；jar = TVBox Java Spider；html = 网页规则站 */
-  kind?: 'cms' | 'bili' | 'm3u' | 'catvod' | 'drpy' | 'xbpq' | 'catpaw' | 'jar' | 'html'
+  kind?: 'cms' | 'bili' | 'm3u' | 'catvod' | 'drpy' | 'xbpq' | 'catpaw' | 'jar' | 'html' | 'python'
   /** 第三方站点扩展参数（TVBox 的 ext 原样存成 JSON 字符串） */
   ext?: string
   /** Java Spider 站点在配置里的原始 key（本地 id 会加订阅前缀防止冲突） */
@@ -380,19 +380,20 @@ export interface LiveGroup {
   channels: LiveChannel[]
 }
 
-/** 片源大类；marvel / dc 是本地规则表认出来的宇宙分类，不走站点分类接口；ethics 是隐藏分类 */
+/** 片源大类；4k 是只从 4K 片源聚合的专区；marvel / dc 是本地规则表认出来的宇宙分类，不走站点分类接口；ethics 是隐藏分类 */
 export type CatKey =
   | 'movie'
   | 'tv'
   | 'show'
   | 'anime'
   | 'doc'
+  | '4k'
   | 'ethics'
   | 'marvel'
   | 'dc'
 
-/** 站点分类接口只认这几个 */
-export type SiteCatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc' | 'ethics'
+/** 分类接口读取的片单大类；4k 走主进程专门的 4K 聚合流 */
+export type SiteCatKey = 'movie' | 'tv' | 'show' | 'anime' | 'doc' | '4k' | 'ethics'
 
 export interface CatFeed {
   items: Vod[]
@@ -996,7 +997,7 @@ export interface ReleaseList {
   error?: string
 }
 
-export type ReleaseRepo = 'pc' | 'phone'
+export type ReleaseRepo = 'pc' | 'phone' | 'tv'
 
 /** 本地视频：拖进软件、或者从「打开文件」选的 */
 export interface LocalVideo {
@@ -1399,6 +1400,8 @@ export const IPC = {
   subsAdd: 'subs:add',
   subsRemove: 'subs:remove',
   subsToggle: 'subs:toggle',
+  /** 开关订阅下的单个子站点（例如关闭 B 站课堂/剪辑源） */
+  subsToggleSite: 'subs:toggle-site',
   subsSync: 'subs:sync',
   subsSyncAll: 'subs:sync-all',
   subsOpenCatPaw: 'subs:open-catpaw',

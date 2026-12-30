@@ -136,6 +136,7 @@ declare global {
         add: (url: string, name?: string) => Promise<Subscription>
         remove: (id: string) => Promise<Subscription[]>
         toggle: (id: string, enabled: boolean) => Promise<Subscription[]>
+        toggleSite: (subId: string, siteId: string, enabled: boolean) => Promise<Subscription[]>
         hide: (id: string, hidden: boolean) => Promise<Subscription[]>
         sync: (id: string) => Promise<Subscription>
         syncAll: () => Promise<Subscription[]>
@@ -186,7 +187,7 @@ declare global {
       categoryFeed: (bucket: CatKey, page: number, filter?: Partial<CatFilter>) => Promise<CatFeed>
       categoryReseed: () => Promise<number>
       curated: (bucket: CatKey, n: number, salt?: number) => Promise<Vod[]>
-      curatedMix: (n: number, salt?: number) => Promise<Vod[]>
+      curatedMix: (n: number, salt?: number, only4k?: boolean) => Promise<Vod[]>
       todayPicks: () => Promise<TodayPicks | null>
       categoryHero: (cat: string) => Promise<TodayPicks | null>
       categoryRankings: (cat: string) => Promise<RankBoard[]>

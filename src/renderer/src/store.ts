@@ -233,6 +233,10 @@ export async function toggleSub(id: string, enabled: boolean): Promise<void> {
   set({ subs: await window.api.subs.toggle(id, enabled) })
 }
 
+export async function toggleSubSite(subId: string, siteId: string, enabled: boolean): Promise<void> {
+  set({ subs: await window.api.subs.toggleSite(subId, siteId, enabled) })
+}
+
 export async function toggleSubHidden(id: string, hidden: boolean): Promise<void> {
   set({ subs: await window.api.subs.hide(id, hidden) })
 }

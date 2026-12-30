@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { createPortal } from 'react-dom'
 import type { ActorInfo, AllLineItem, Credit, DoubanComment, DoubanStatus, FavoriteItem, FilmMeta, PlayPayload, Vod, VodDetail } from '@shared/types'
 import { followHasUpdate, isFollowableType, latestEpisodeText } from '@shared/follow'
+import { is4kLineText, is4kSourceText } from '@shared/quality'
 import { Poster } from '@/components/Poster'
 import { Icon } from '@/components/Icon'
 import { lineLabel, metaLine, tidyText } from '@/lib/format'
@@ -97,6 +99,8 @@ export function Detail(): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [lineIndex, setLineIndex] = useState(0)
   const [showFull, setShowFull] = useState(false)
+  const copyRef = useRef<HTMLDivElement>(null)
+  const [selBubble, setSelBubble] = useState<{ text: string; x: number; y: number; up: boolean } | null>(null)
   const [meta, setMeta] = useState<FilmMeta | null>(null)
   const [metaLoading, setMetaLoading] = useState(false)
   const [cmtOpen, setCmtOpen] = useState(true)
@@ -124,6 +128,75 @@ export function Detail(): JSX.Element {
   const [dbMarkBusy, setDbMarkBusy] = useState(false)
   const [dbMarkNeedLogin, setDbMarkNeedLogin] = useState(false)
   const [dbMarkErr, setDbMarkErr] = useState('')
+
+  /**
+   * 片名、年份地区、导演主演、简介允许鼠标划选；
+   * 松开鼠标后按选区末尾弹出一个「软件内搜索」的小气泡。
+   */
+  useEffect(() => {
+    let timer = 0
+    const selectableSel = '.detail-title, .detail-meta, .detail-crew, .detail-desc'
+    const findSelectable = (node: Node | null): HTMLElement | null => {
+      const root = copyRef.current
+      if (!node || !root) return null
+      const el = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as Element | null
+      if (!el || !root.contains(el)) return null
+      if (el.closest('button, a, .detail-loading')) return null
+      return el.closest(selectableSel) as HTMLElement | null
+    }
+    const hide = (): void => setSelBubble(null)
+    const refresh = (): void => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        hide()
+        return
+      }
+      const text = sel.toString().replace(/\s+/g, ' ').trim()
+      if (!text || !findSelectable(sel.anchorNode) || !findSelectable(sel.focusNode)) {
+        hide()
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0)
+      const last = rects[rects.length - 1] ?? range.getBoundingClientRect()
+      if (!last || (!last.width && !last.height)) {
+        hide()
+        return
+      }
+      const x = Math.min(window.innerWidth - 72, Math.max(72, last.left + last.width / 2))
+      const below = last.bottom + 52 <= window.innerHeight
+      const y = below ? last.bottom + 8 : last.top - 8
+      setSelBubble({ text, x, y, up: !below })
+    }
+    const schedule = (): void => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(refresh, 0)
+    }
+    const onMouseDown = (e: MouseEvent): void => {
+      const target = e.target as Element | null
+      if (target?.closest('.detail-select-bubble')) return
+      hide()
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        window.getSelection()?.removeAllRanges()
+        hide()
+      }
+    }
+    document.addEventListener('mouseup', schedule)
+    document.addEventListener('keyup', schedule)
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('scroll', hide, true)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('mouseup', schedule)
+      document.removeEventListener('keyup', schedule)
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('scroll', hide, true)
+    }
+  }, [])
 
   useEffect(() => {
     if (!hiddenSite) {
@@ -385,6 +458,26 @@ export function Detail(): JSX.Element {
   const detail: VodDetail | null = payload?.detail ?? (prefill ? { ...prefill, lines: [] } : null)
   const lines = detail?.lines ?? []
 
+  /** 自动落到第一条可用的 4K 线路；用户手动点过线路后不再抢 */
+  const autoLineRef = useRef('')
+  useEffect(() => {
+    if (!lines.length) return
+    const key = `${siteId}|${vodId}`
+    if (autoLineRef.current === key) return
+    autoLineRef.current = key
+    const k4 = lines.findIndex((l) => l.episodes.length && is4kLineText(l.name, detail?.siteName))
+    if (k4 >= 0) setLineIndex(k4)
+  }, [lines, detail?.siteName, siteId, vodId])
+
+  /** 当前片源自己的线路：4K 线路排最前，同档保持原来的顺序 */
+  const orderedLines = useMemo(
+    () =>
+      lines
+        .map((l, i) => ({ l, i, k4: is4kLineText(l.name, detail?.siteName) ? 0 : 1 }))
+        .sort((a, b) => a.k4 - b.k4 || a.i - b.i),
+    [lines, detail?.siteName]
+  )
+
   /** 全部线路（本站 + 其它站的聚合线路）探测任务 */
   const lineProbeItems = useMemo(() => {
     const list: { key: string; siteId: string; vodId: string; lineIndex: number }[] = []
@@ -471,7 +564,11 @@ export function Detail(): JSX.Element {
     let order = 0
     map.forEach((raw, key) => {
       const rank = (it: AllLineItem): number => probeRankOf(it.siteId, it.vodId, it.lineIndex)
-      const list = raw.map((it, i) => ({ it, i })).sort((a, b) => rank(a.it) - rank(b.it) || a.i - b.i).map((x) => x.it)
+      const k4Rank = (it: AllLineItem): number => (is4kLineText(it.lineName, it.siteName) ? 0 : 1)
+      const list = raw
+        .map((it, i) => ({ it, i }))
+        .sort((a, b) => k4Rank(a.it) - k4Rank(b.it) || rank(a.it) - rank(b.it) || a.i - b.i)
+        .map((x) => x.it)
       groups.push({
         key,
         list,
@@ -490,10 +587,15 @@ export function Detail(): JSX.Element {
     return groups
   }, [allLines, probes])
 
-  /** 「其它片源」卡片：可播的排前面 */
+  /** 「其它片源」卡片：4K 源优先，其次可播的排前面 */
   const sortedOthers = useMemo(() => {
-    const list = others.map((o, i) => ({ o, i, rank: probeRankOf(o.siteId, o.vodId, 0) }))
-    return list.sort((a, b) => a.rank - b.rank || a.i - b.i).map((x) => x.o)
+    const list = others.map((o, i) => ({
+      o,
+      i,
+      k4: is4kSourceText(o.siteName) ? 0 : 1,
+      rank: probeRankOf(o.siteId, o.vodId, 0)
+    }))
+    return list.sort((a, b) => a.k4 - b.k4 || a.rank - b.rank || a.i - b.i).map((x) => x.o)
   }, [others, probes])
 
   const follow = follows.find((f) => f.siteId === siteId && f.vodId === vodId)
@@ -682,6 +784,8 @@ export function Detail(): JSX.Element {
     c.avatar ? c : { ...c, avatar: portraits[c.name] || '' }
   )
   const line = lines[Math.min(lineIndex, Math.max(0, lines.length - 1))]
+  /** 只有当前选中的线路就是上次看到的那条，才显示「继续播放」；选了 4K 线路就从头播这条 */
+  const resumeHere = saved && saved.lineIndex === lineIndex && saved.lineIndex < lines.length ? saved : null
 
   // 什么都没有（直接敲地址 / 刷新页面）才用整页占位，其余一律先出骨架
   if (loading && !detail) {
@@ -769,13 +873,21 @@ export function Detail(): JSX.Element {
         navigate(`/detail/${encodeURIComponent(target.siteId)}/${encodeURIComponent(target.vodId)}`, { state: target })
       } else {
         setActorOpen(false)
-        navigate(`/search?q=${encodeURIComponent(title)}`)
+        navigate(`/search?wd=${encodeURIComponent(title)}`)
       }
     } catch {
       toast('搜索这部片失败了，换个片名试试')
     } finally {
       setWorkBusy('')
     }
+  }
+
+  function searchSelectedText(): void {
+    if (!selBubble) return
+    const q = selBubble.text
+    window.getSelection()?.removeAllRanges()
+    setSelBubble(null)
+    navigate(`/search?wd=${encodeURIComponent(q)}`)
   }
 
   return (
@@ -787,6 +899,23 @@ export function Detail(): JSX.Element {
         <Icon name="left" size={15} /> 返回
       </button>
 
+      {selBubble
+        ? createPortal(
+            <button
+              type="button"
+              className={`detail-select-bubble${selBubble.up ? ' is-up' : ''}`}
+              style={{ left: selBubble.x, top: selBubble.y }}
+              title="在软件内搜索选中的文字"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={searchSelectedText}
+            >
+              <Icon name="search" size={13} />
+              <span>软件内搜索</span>
+            </button>,
+            document.body
+          )
+        : null}
+
       <div className="detail-hero">
         <Poster
           src={db?.pic || detail.pic}
@@ -797,7 +926,7 @@ export function Detail(): JSX.Element {
           thumb={false}
           noBadge
         />
-        <div className="detail-copy">
+        <div className="detail-copy" ref={copyRef}>
           <h1 className="detail-title">
             {detail.name}
             {db?.originalTitle && db.originalTitle !== detail.name ? (
@@ -948,15 +1077,15 @@ export function Detail(): JSX.Element {
               className="btn btn-primary btn-lg"
               disabled={!line}
               onClick={() => {
-                if (saved && saved.lineIndex < lines.length) {
-                  playFrom(saved.lineIndex, saved.epIndex)
+                if (resumeHere) {
+                  playFrom(resumeHere.lineIndex, resumeHere.epIndex)
                 } else {
-                  playFrom(0, 0)
+                  playFrom(Math.min(lineIndex, Math.max(0, lines.length - 1)), 0)
                 }
               }}
             >
               <Icon name="play" size={16} />
-              {saved ? `继续播放 · ${saved.epName || `第 ${saved.epIndex + 1} 集`}` : '立即播放'}
+              {resumeHere ? `继续播放 · ${resumeHere.epName || `第 ${resumeHere.epIndex + 1} 集`}` : '立即播放'}
             </button>
             <button
               type="button"
@@ -1041,6 +1170,7 @@ export function Detail(): JSX.Element {
                     return (
                       <option key={`${g.key}|${it.lineIndex}`} value={`${it.siteId}|${it.vodId}|${it.lineIndex}`}>
                         {mark}
+                        {is4kLineText(it.lineName, it.siteName) ? '4K · ' : ''}
                         {it.siteName} · {it.lineName}
                         {it.episodes ? `（${it.episodes} 集）` : ''}
                         {p?.status === 'bad' ? ' · 不可播' : ''}
@@ -1088,7 +1218,7 @@ export function Detail(): JSX.Element {
 
         <div className="chip-row line-chips">
           {lines.length
-            ? lines.map((l, i) => {
+            ? orderedLines.map(({ l, i, k4 }) => {
                 const p = probes[`${siteId}|${vodId}|${i}`]
                 const st = p?.status ?? 'probing'
                 const statusText =
@@ -1102,6 +1232,7 @@ export function Detail(): JSX.Element {
                     onClick={() => setLineIndex(i)}
                   >
                     <span className={`line-dot ${st}`} />
+                    {k4 === 0 ? <span className="line-4k-badge">4K</span> : null}
                     {lineLabel(l.name, i)} <span className="chip-count">{l.episodes.length}</span>
                   </button>
                 )
@@ -1167,7 +1298,10 @@ export function Detail(): JSX.Element {
           </div>
           <div className="source-row">
             <div className="source-chip active">
-              <span className="source-name">{detail.siteName}</span>
+              <span className="source-name">
+                {is4kSourceText(detail.siteName) ? <span className="source-4k">4K源</span> : null}
+                {detail.siteName}
+              </span>
               <span className="source-sub">当前</span>
             </div>
             {sortedOthers.map((other) => {
@@ -1197,6 +1331,7 @@ export function Detail(): JSX.Element {
                 >
                   <span className="source-name">
                     <span className={`line-dot ${st}`} />
+                    {is4kSourceText(other.siteName) ? <span className="source-4k">4K源</span> : null}
                     {other.siteName}
                   </span>
                   <span className="source-sub">{st === 'bad' ? '不可播' : other.remarks || '换这个源'}</span>

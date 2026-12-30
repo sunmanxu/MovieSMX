@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { CatKey, RatingHint, SiteCatKey, TodayPicks, Vod } from '@shared/types'
@@ -15,6 +16,8 @@ import {
 import type { CatFilter } from '@shared/catfilter'
 import { isAdult } from '@shared/adult'
 import { curatedRank } from '@shared/curated'
+import { K4_SORT_OPTIONS } from '@shared/k4'
+import type { K4Sort } from '@shared/k4'
 import { VodCard } from '@/components/VodCard'
 import { TodayHero } from '@/components/TodayHero'
 import { HomeShowcase } from '@/components/HomeShowcase'
@@ -252,6 +255,10 @@ export function Categories(): JSX.Element {
   const filterCat = isFilterCat(cat) ? cat : null
   const [filter, setFilter] = useState<CatFilter>(() => ({ ...EMPTY_CAT_FILTER }))
   const [filterOpen, setFilterOpen] = useState(false)
+  // 4K 从独立分区改成过滤器开关：开着时当前分类只显示 4K 片源
+  const [only4k, setOnly4k] = useState<boolean>(() => searchParams.get('cat') === '4k')
+  // 分类排序：默认混合 / 最新（年份、更新时间从新到旧），作用于电影/剧集/综艺/动漫/纪录片
+  const [catSort, setCatSort] = useState<K4Sort>('default')
   const [ipMenu, setIpMenu] = useState<{ x: number; y: number; kind: 'marvel' | 'dc' } | null>(null)
   const [mcuTlOpen, setMcuTlOpen] = useState(false)
   const [dcTlOpen, setDcTlOpen] = useState(false)
@@ -273,6 +280,8 @@ export function Categories(): JSX.Element {
     }
   }, [ipMenu])
   const filterRef = useRef<CatFilter>({ ...EMPTY_CAT_FILTER })
+  const only4kRef = useRef<boolean>(searchParams.get('cat') === '4k')
+  const catSortRef = useRef<K4Sort>('default')
   const filterWrapRef = useRef<HTMLDivElement>(null)
   const filterCount = filterCat ? catFilterCount(filter) : 0
   const filterOn = !!filterCat && catFilterActive(filter)
@@ -379,8 +388,19 @@ export function Categories(): JSX.Element {
   const load = useCallback(async (target: CatKey, next: number, reset: boolean): Promise<void> => {
     if (isIp(target) || (target as string) === 'picks') return
     const siteCat = target as SiteCatKey
-    const activeFilter =
-      isFilterCat(target) && catFilterActive(filterRef.current) ? filterRef.current : undefined
+    const activeFilter: Partial<CatFilter> | undefined = (() => {
+      if (!isFilterCat(target)) return undefined
+      const hasCatFilter = catFilterActive(filterRef.current)
+      const sort = catSortRef.current
+      const k4 = only4kRef.current
+      if (!k4 && sort === 'default' && !hasCatFilter) return undefined
+      const base: CatFilter = hasCatFilter
+        ? { ...EMPTY_CAT_FILTER, ...filterRef.current }
+        : { ...EMPTY_CAT_FILTER }
+      if (k4) base.only4k = true
+      if (sort !== 'default') base.k4sort = sort
+      return base
+    })()
     const filtered = !!activeFilter
     // 换分类时新请求直接顶掉旧的；同分类滚动时不允许并发
     if (!reset && busyRef.current) return
@@ -482,6 +502,43 @@ export function Categories(): JSX.Element {
     applyFilter({ ...EMPTY_CAT_FILTER })
   }
 
+  /** 当前分类选项/排序变化后，清掉列表重新拉第一页并回到顶部 */
+  const reloadList = (): void => {
+    setErr('')
+    setItems([])
+    setHasMore(true)
+    setLoading(true)
+    pageRef.current = 0
+    hasMoreRef.current = true
+    emptyTries.current = 0
+    const box = document.querySelector('.app-content')
+    if (box) box.scrollTop = 0
+    void load(cat as CatKey, 0, true)
+  }
+
+  const applySort = (sort: K4Sort): void => {
+    if (sort === catSortRef.current) return
+    catSortRef.current = sort
+    setCatSort(sort)
+    if (isFilterCat(cat)) reloadList()
+  }
+
+  const applyOnly4k = (next: boolean): void => {
+    if (next === only4kRef.current) return
+    only4kRef.current = next
+    setOnly4k(next)
+    if (isIp(cat) || cat === 'ethics') {
+      if (next) selectCat('picks')
+      return
+    }
+    if (cat === 'picks') {
+      setMix([])
+      setMixErr('')
+      return
+    }
+    reloadList()
+  }
+
   useEffect(() => {
     if (!filterOpen) return
     const onDown = (e: PointerEvent): void => {
@@ -519,10 +576,13 @@ export function Categories(): JSX.Element {
       setErr('')
       return
     }
-    const hit = FEED_CACHE.get(cat)
-    const fresh = hit && Date.now() - hit.at < FEED_TTL && hit.items.length > 0
-    setItems(fresh ? hit.items : [])
-    setHasMore(fresh ? hit.hasMore : true)
+    // 4K 过滤或「最新」排序生效时不走默认首屏缓存，避免先闪一下全部片源
+    const optionFiltered =
+      isFilterCat(cat) && (only4kRef.current || catSortRef.current !== 'default')
+    const hit = optionFiltered ? undefined : FEED_CACHE.get(cat)
+    const fresh = !!hit && Date.now() - hit.at < FEED_TTL && hit.items.length > 0
+    setItems(fresh ? hit!.items : [])
+    setHasMore(fresh ? hit!.hasMore : true)
     setErr('')
     void load(cat, 0, true)
   }, [cat, load])
@@ -588,7 +648,7 @@ export function Categories(): JSX.Element {
 
     const run = async (attempt: number): Promise<void> => {
       try {
-        const list = await window.api.curatedMix(MIX_N, mixSalt)
+        const list = await window.api.curatedMix(MIX_N, mixSalt, only4k)
         if (!live) return
         const ok = (list ?? []).filter((v) => v && v.pic && !isAdult(v))
         if (ok.length) {
@@ -625,7 +685,7 @@ export function Categories(): JSX.Element {
       window.clearTimeout(bail)
       window.clearTimeout(retryTimer)
     }
-  }, [cat, mixSalt])
+  }, [cat, mixSalt, only4k])
 
   // 名作墙先把评分点亮，卡片上能直接看到豆瓣分
   useEffect(() => {
@@ -658,6 +718,8 @@ export function Categories(): JSX.Element {
     }
   }, [hero, hideWatched, isWatched])
   const shown = useMemo(() => {
+    // 「最新」排序结果就是最终顺序：不能再按评分/种子打散，否则刚排好的年份顺序会被搅乱
+    if (isFilterCat(cat) && catSort === 'newest') return visibleItems
     /*
      * 推荐档：前 72 条按豆瓣分分四档（≥7.5 / 6.5-7.5 / 有分但更低 / 没查到分），
      * 档内用会话种子打散。所以「前排一定是好片」这件事是稳的，
@@ -677,7 +739,7 @@ export function Categories(): JSX.Element {
     // 同档里评分高的在前；同分再用种子打散，所以每次打开顺序略有不同但前排都是高分
     arr.sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.s !== a.s ? b.s - a.s : a.k - b.k))
     return [...arr.map((x) => x.v), ...tail]
-  }, [visibleItems, ratings, seed])
+  }, [visibleItems, ratings, seed, cat, catSort])
 
   // 触底再拉一页
   useEffect(() => {
@@ -695,7 +757,8 @@ export function Categories(): JSX.Element {
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [load])
+    // 进分类/首次出卡片后重新挂观察器：只挂一次时，挂载瞬间 sentinel 或滚动容器可能还没就绪，触底就不加载了
+  }, [load, cat, items.length > 0])
 
   /*
    * 分类栏吸顶的高度要喂给下面的漫威/DC 筛选行，
@@ -738,69 +801,121 @@ export function Categories(): JSX.Element {
     } else {
       ethicsClickRef.current.n = 0
     }
-    if (key !== cat) selectCat(key)
+    if (key !== cat) {
+      // 4K 过滤只服务于精选/电影/剧集/综艺/动漫/纪录片；切到漫威/DC/伦理页自动退出 4K 过滤
+      if ((isIp(key) || key === 'ethics') && only4kRef.current) {
+        only4kRef.current = false
+        setOnly4k(false)
+      }
+      selectCat(key)
+    }
   }
 
+  const renderChip = (c: { key: TabKey; label: string }): ReactElement => {
+    if (c.key === 'marvel' || c.key === 'dc') {
+      const active = cat === c.key
+      const title = c.key === 'marvel' ? '漫威宇宙' : 'DC宇宙'
+      return (
+        <button
+          key={c.key}
+          type="button"
+          role="tab"
+          aria-selected={active}
+          title={title}
+          aria-label={title}
+          className={`chip-ip is-${c.key}${active ? ' active' : ''}`}
+          onClick={() => clickChip(c.key)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            const w = 236
+            const h = 104
+            setIpMenu({
+              x: Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8)),
+              y: Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8)),
+              kind: c.key as 'marvel' | 'dc'
+            })
+          }}
+        >
+          {c.key === 'marvel' ? (
+            <img className="chip-ip-mark" src={marvelLogo} alt="" />
+          ) : (
+            <span className="chip-ip-dc">
+              <img src={dcLogo} alt="" />
+            </span>
+          )}
+        </button>
+      )
+    }
+    return (
+      <button
+        key={c.key}
+        type="button"
+        role="tab"
+        aria-selected={cat === c.key}
+        className={`chip${cat === c.key ? ' active' : ''}`}
+        onClick={() => clickChip(c.key)}
+      >
+        {c.label}
+      </button>
+    )
+  }
+
+  const mainChips = chips.filter((c) => !isIp(c.key) && c.key !== 'ethics')
+  const ipChips = chips.filter((c) => isIp(c.key))
+  const extraChips = chips.filter((c) => c.key === 'ethics')
+
   const catBar = (
-    <div className="cat-bar" ref={barRef}>
+    <div className={`cat-bar${isIp(cat) ? '' : ' cat-bar-flow'}`} ref={barRef}>
         <div className="chip-row" role="tablist" aria-label="片源分类">
-          {chips.map((c) => {
-            if (c.key === 'marvel' || c.key === 'dc') {
-              const active = cat === c.key
-              const title = c.key === 'marvel' ? '漫威宇宙' : 'DC宇宙'
-              return (
+          {mainChips.map(renderChip)}
+          {ipChips.map(renderChip)}
+          {extraChips.map(renderChip)}
+          {isFilterCat(cat) ? (
+            <div className="chip-sort" role="group" aria-label="排序">
+              {K4_SORT_OPTIONS.map((opt) => (
                 <button
-                  key={c.key}
+                  key={opt.key}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={title}
-                  aria-label={title}
-                  className={`chip-ip is-${c.key}${active ? ' active' : ''}`}
-                  onClick={() => clickChip(c.key)}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    const w = 236
-                    const h = 104
-                    setIpMenu({
-                      x: Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8)),
-                      y: Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8)),
-                      kind: c.key as 'marvel' | 'dc'
-                    })
-                  }}
+                  className={`chip-sort-btn${catSort === opt.key ? ' on' : ''}`}
+                  aria-pressed={catSort === opt.key}
+                  title={opt.title}
+                  onClick={() => applySort(opt.key)}
                 >
-                  {c.key === 'marvel' ? (
-                    <img className="chip-ip-mark" src={marvelLogo} alt="" />
-                  ) : (
-                    <span className="chip-ip-dc">
-                      <img src={dcLogo} alt="" />
-                    </span>
-                  )}
+                  {opt.label}
                 </button>
-              )
-            }
-            return (
-              <button
-                key={c.key}
-                type="button"
-                role="tab"
-                aria-selected={cat === c.key}
-                className={`chip${cat === c.key ? ' active' : ''}`}
-                onClick={() => clickChip(c.key)}
-              >
-                {c.label}
-              </button>
-            )
-          })}
+              ))}
+            </div>
+          ) : null}
         </div>
-        <div className={`cat-tools${cat === 'picks' ? ' picks-tools' : ''}${isIp(cat) ? ' ip-cat-tools' : ''}`}>
+        <div
+          className={`cat-tools${cat === 'picks' ? ' picks-tools' : ''}${isIp(cat) ? ' ip-cat-tools' : ''}${
+            isFilterCat(cat) && !isIp(cat) ? ' filter-cat-tools' : ''
+          }`}
+        >
           {cat === 'picks' ? (
             <>
-              {mix.length ? <span className="cat-count">{mix.length} 部</span> : null}
+              {mix.length ? (
+                <span className="cat-count">
+                  {only4k ? `4K · ${mix.length} 部` : `${mix.length} 部`}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className={`btn btn-sm cf-btn cf-4k${only4k ? ' has-on' : ''}`}
+                aria-pressed={only4k}
+                title={
+                  only4k
+                    ? '4K 过滤已开启：当前分类只显示 4K 片源，再点一下关闭恢复全部片源'
+                    : '4K 过滤：打开后当前分类只从 4K 片源挑片'
+                }
+                onClick={() => applyOnly4k(!only4k)}
+              >
+                4K
+              </button>
               <button
                 type="button"
                 className="btn btn-sm cat-shuffle"
-                title="换一批：从五个榜单里重新抽一屏名作"
+                title={only4k ? '换一批：重新从 4K 片源里抽一屏' : '换一批：从五个榜单里重新抽一屏名作'}
                 disabled={mixLoading}
                 onClick={() => setMixSalt((n) => n + 1)}
               >
@@ -814,7 +929,11 @@ export function Categories(): JSX.Element {
             <>
               {items.length ? (
                 <span className="cat-count">
-                  {filterOn ? `已筛选 · ${items.length}${hasMore ? '+' : ''} 部` : `${items.length} 部`}
+                  {isFilterCat(cat) && catSort === 'newest'
+                    ? `最新 · ${items.length}${hasMore ? '+' : ''} 部`
+                    : filterOn || (isFilterCat(cat) && only4k)
+                      ? `已筛选 · ${items.length}${hasMore ? '+' : ''} 部`
+                      : `${items.length} 部`}
                 </span>
               ) : null}
               {filterCat ? (
@@ -889,6 +1008,19 @@ export function Categories(): JSX.Element {
               ) : null}
               <button
                 type="button"
+                className={`btn btn-sm cf-btn cf-4k${only4k ? ' has-on' : ''}`}
+                aria-pressed={only4k}
+                title={
+                  only4k
+                    ? '4K 过滤已开启：当前分类只显示 4K 片源，再点一下关闭恢复全部片源'
+                    : '4K 过滤：打开后当前分类只从 4K 片源挑片'
+                }
+                onClick={() => applyOnly4k(!only4k)}
+              >
+                4K
+              </button>
+              <button
+                type="button"
                 className="btn btn-sm cat-shuffle"
                 title="换一批：重新抽一屏，评分高的照样排在前面"
                 disabled={busyShuffle}
@@ -903,7 +1035,13 @@ export function Categories(): JSX.Element {
   )
 
   const showRankMosaic =
-    !noSources && cat !== 'picks' && !isIp(cat) && !filterOn && hasRankBoards(cat)
+    !noSources &&
+    cat !== 'picks' &&
+    !isIp(cat) &&
+    !filterOn &&
+    !only4k &&
+    !(isFilterCat(cat) && catSort === 'newest') &&
+    hasRankBoards(cat)
 
   return (
     <div
@@ -952,7 +1090,11 @@ export function Categories(): JSX.Element {
         </div>
       ) : null}
 
-      {!noSources && HERO_TABS.has(cat) && !filterOn ? (
+      {!noSources &&
+      HERO_TABS.has(cat) &&
+      !filterOn &&
+      !only4k &&
+      !(isFilterCat(cat) && catSort === 'newest') ? (
         visibleHero?.items.length ? (
           <TodayHero
           picks={visibleHero}
@@ -996,7 +1138,9 @@ export function Categories(): JSX.Element {
                   {mixErr ||
                     (hideWatched && mix.length
                       ? '这一批片单都已标为豆瓣「看过」，已按设置隐藏，点「换一批」换一批。'
-                      : '没抽到能播的名作，点右上角「换一批」')}
+                      : only4k
+                        ? '没抽到能播的 4K 名作，点右上角「换一批」，或关闭 4K 过滤'
+                        : '没抽到能播的名作，点右上角「换一批」')}
                 </p>
                 <button type="button" className="btn btn-sm" onClick={() => setMixSalt((n) => n + 1)}>
                   <Icon name="refresh" size={13} /> 换一批
@@ -1043,12 +1187,29 @@ export function Categories(): JSX.Element {
       !items.length &&
       !loading &&
       !err &&
-      filterOn ? (
+      (filterOn || (isFilterCat(cat) && (only4k || catSort === 'newest'))) ? (
         <div className="cat-empty">
           <Icon name="filter" size={24} />
-          <p>当前筛选条件下没找到片子，换个年份、地区或类型试试。</p>
-          <button type="button" className="btn btn-sm" onClick={resetFilter}>
-            <Icon name="refresh" size={13} /> 重置筛选
+          <p>
+            {only4k
+              ? '这个分类下暂时没找到 4K 片子，换一个分类或关闭 4K 过滤试试。'
+              : catSort === 'newest'
+                ? '暂时没找到更新的片子，换个分类或恢复默认排序试试。'
+                : '当前筛选条件下没找到片子，换个年份、地区或类型试试。'}
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={
+              only4k
+                ? () => applyOnly4k(false)
+                : catSort === 'newest' && !filterOn
+                  ? () => applySort('default')
+                  : resetFilter
+            }
+          >
+            <Icon name="refresh" size={13} />{' '}
+            {only4k ? '关闭 4K 过滤' : catSort === 'newest' && !filterOn ? '恢复默认排序' : '重置筛选'}
           </button>
         </div>
       ) : null}
